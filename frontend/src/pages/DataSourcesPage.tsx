@@ -366,6 +366,8 @@ function UploadForm({ onDone }: { onDone?: () => void }) {
       const formData = new FormData();
       for (const f of files) formData.append('files', f);
       if (title.trim()) formData.append('title', title.trim());
+      // Scans are only sent to Google to be read for a confirmed adult.
+      formData.append('adultConfirmed', String(useAppStore.getState().adultConfirmed));
 
       const res = await fetch(`${getBase()}/v1/connectors/upload/ingest/files`, {
         method: 'POST',

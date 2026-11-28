@@ -115,7 +115,7 @@ class _FileText(NamedTuple):
     incomplete: bool = False
 
 
-async def _read_pdf(data: bytes) -> _FileText:
+async def _read_pdf(data: bytes, allow_cloud: bool) -> _FileText:
     """A PDF's text, with OCR for the pages that have no real text layer."""
     pages = await asyncio.to_thread(_extract_pdf_pages, data)
     scanned = [i for i, text in enumerate(pages) if ocr.is_empty_page(text)]
@@ -123,7 +123,7 @@ async def _read_pdf(data: bytes) -> _FileText:
     if scanned:
         try:
             reading = await ocr.read_pages(
-                data, ocr.PDF_MIME, scanned, allow_cloud=True
+                data, ocr.PDF_MIME, scanned, allow_cloud=allow_cloud
             )
         except Exception as exc:  # the pages with text are still worth keeping
             google_common.log_failure(logger, "Could not read scanned pages", exc)
@@ -138,14 +138,15 @@ async def _read_pdf(data: bytes) -> _FileText:
     return _FileText(text, read, incomplete)
 
 
-async def _read_file(data: bytes, ext: str) -> _FileText:
+async def _read_file(data: bytes, ext: str, allow_cloud: bool) -> _FileText:
+    """A file's text; scans go to Google only if *allow_cloud* is true."""
     if ext == ".pdf":
-        return await _read_pdf(data)
+        return await _read_pdf(data, allow_cloud)
     if ext == ".docx":
         return _FileText(await asyncio.to_thread(_extract_text_from_docx, data))
     if ext in _IMAGE_EXTENSIONS:
         mime = google_common.sniff_image_mime(data)
-        reading = await ocr.read_pages(data, mime, allow_cloud=True)
+        reading = await ocr.read_pages(data, mime, allow_cloud=allow_cloud)
         found = reading.result()
         return _FileText(found.text, reading.pages_read, found.truncated)
     try:
@@ -223,8 +224,14 @@ async def ingest_paste(body: PasteRequest) -> IngestResponse:
 async def ingest_files(
     files: List[UploadFile] = File(...),
     title: Optional[str] = Form(None),
+    adultConfirmed: Optional[str] = Form(None),
 ) -> IngestResponse:
-    """Ingest uploaded files into the knowledge store."""
+    """Ingest uploaded files into the knowledge store.
+
+    Without ``adultConfirmed=true`` scans are read on this computer only.
+    """
+    # Google's terms require adults, so nothing is sent there unconfirmed.
+    allow_cloud = adultConfirmed == "true"
     # Every type is checked first, so a refusal never leaves half an upload.
     named = []
     for upload in files:
@@ -249,7 +256,7 @@ async def ingest_files(
     for upload, filename, ext in named:
         needs_ocr = ext == ".pdf" or ext in _IMAGE_EXTENSIONS
         try:
-            found = await _read_file(await upload.read(), ext)
+            found = await _read_file(await upload.read(), ext, allow_cloud)
             text = found.text.strip()
             if not text:
                 warnings.append(_nothing_read(filename, needs_ocr))

@@ -399,10 +399,11 @@ def uploads(monkeypatch):
     app.include_router(upload_router.router)
     client = TestClient(app)
 
-    def send(*files: tuple[str, bytes]):
+    def send(*files: tuple[str, bytes], adult: str | None = "true"):
         return client.post(
             "/v1/connectors/upload/ingest/files",
             files=[("files", (name, data)) for name, data in files],
+            data={} if adult is None else {"adultConfirmed": adult},
         )
 
     send.stored = stored
@@ -456,6 +457,19 @@ def test_uploads_use_gemini_when_online(uploads, gemini, tesseract):
 
     assert body["ocr_pages"] == 2 and tesseract.commands == []
     assert uploads.stored[0][0] == "cloud text"
+
+
+@pytest.mark.parametrize("adult", [None, "false", ""])
+@pytest.mark.parametrize("name", ["scan.pdf", "photo.png"])
+def test_unconfirmed_uploads_never_reach_google(
+    uploads, gemini, tesseract, adult, name
+):
+    data = scanned_pdf(2) if name.endswith("pdf") else png()
+
+    body = uploads((name, data), adult=adult).json()
+
+    assert gemini.calls == [] and tesseract.commands
+    assert body["chunks_added"] >= 1
 
 
 def test_text_pdf_needs_no_ocr(uploads, gemini, tesseract):
