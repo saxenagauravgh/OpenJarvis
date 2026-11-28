@@ -76,7 +76,7 @@ from openjarvis.server.tutor_knowledge import (
     PRESENTATION_GUIDE,
     add_to_system,
     select_notes,
-    uploaded_excerpts,
+    study_material,
 )
 
 logger = logging.getLogger("openjarvis.server.tutor")
@@ -231,11 +231,9 @@ def _with_reference_notes(messages: list[Message]) -> list[Message]:
         logger.warning("Could not add tutor reference notes", exc_info=True)
     try:
         if questions:
-            parts.append(
-                uploaded_excerpts(questions[-1], DEFAULT_CONFIG_DIR / "knowledge.db")
-            )
+            parts.append(study_material(questions, DEFAULT_CONFIG_DIR / "knowledge.db"))
     except Exception:
-        logger.warning("Could not search the uploaded documents", exc_info=True)
+        logger.warning("Could not read the uploaded documents", exc_info=True)
     notes = "\n\n".join(part for part in parts if part)
     return add_to_system(messages, notes) if notes else messages
 

@@ -335,6 +335,7 @@ def test_configuration_is_built_by_the_server(client, gemini):
     assert [d.name for d in declared] == [
         "show_on_board",
         "change_app_setting",
+        "read_study_material",
         "web_search",
     ]
     assert {d.behavior for d in declared} == {types.Behavior.NON_BLOCKING}
@@ -919,3 +920,41 @@ def test_voice_search_can_be_turned_off(client, gemini, searches):
     assert "web_search" not in [d.name for d in declared]
     assert "error" in session.responses[0].response
     assert not searches.queries
+
+
+@pytest.mark.parametrize("preamble", [False, True])
+def test_voice_reads_study_material_and_speaks_about_it(
+    client, gemini, monkeypatch, preamble
+):
+    def study(request):
+        return f"## Files in Study Material\n- notes.pdf ({request})"
+
+    monkeypatch.setattr(live_session, "_study_material", study)
+    with client.websocket_connect(URL) as ws:
+        ready(ws)
+        session = gemini.sessions[0]
+        if preamble:
+            session.push(server(model_turn=audio(b"hm")))
+            assert ws.receive_bytes() == b"hm"
+        session.push(tool("read_study_material", {"request": "my notes"}, "r1"))
+        wait_until(lambda: len(session.responses) == 1)
+        # The answer about the file belongs to the same turn.
+        session.push(done(), said("Your notes say"), done())
+        assert event(ws)["turnId"] == 1
+        assert event(ws) == {"type": "turn_complete", "turnId": 1}
+
+    [response] = session.responses
+    assert "notes.pdf (my notes)" in response.response["result"]
+    assert response.scheduling == types.FunctionResponseScheduling.WHEN_IDLE
+    assert "notes.pdf" in gemini.configs[0].system_instruction
+
+
+def test_voice_says_so_when_nothing_is_uploaded(client, gemini, monkeypatch):
+    monkeypatch.setattr(live_session, "_study_material", lambda request: "")
+    with client.websocket_connect(URL) as ws:
+        ready(ws)
+        session = gemini.sessions[0]
+        session.push(tool("read_study_material", {"request": "notes"}, "r1"))
+        wait_until(lambda: len(session.responses) == 1)
+
+    assert "No files" in session.responses[0].response["error"]

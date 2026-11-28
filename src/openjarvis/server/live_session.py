@@ -22,6 +22,7 @@ from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import Any, Optional, Union
 
+from openjarvis.core import config as core_config
 from openjarvis.engine import google_common
 from openjarvis.server import tutor_knowledge, tutor_search, tutor_settings
 
@@ -68,6 +69,8 @@ then pause for the learner.
 - Say mathematics in words. Never read LaTeX, symbols or markup aloud.
 - Put every equation and every worked step on the board with show_on_board \
 (Markdown, LaTeX allowed there), then still speak: explain what is on the board.
+- When the learner mentions an upload, their notes or a file, call \
+read_study_material straight away, then answer from what it returns.
 - Use only English, Hindi or Hinglish, following the learner.
 - If you could not hear or understand something, ask; do not guess."""
 
@@ -120,13 +123,24 @@ def _core_method() -> str:
     return ""
 
 
+def _study_material(request: str) -> str:
+    """The uploaded files and what in them matches *request*; empty if none."""
+    try:
+        database = core_config.DEFAULT_CONFIG_DIR / "knowledge.db"
+        return tutor_knowledge.study_material([request], database)
+    except Exception:  # noqa: BLE001 — the tutor still works without uploads
+        logger.warning("Could not read the uploaded documents", exc_info=True)
+        return ""
+
+
 def system_instruction(persona: str, history: Sequence[Turn]) -> str:
-    """Persona, teaching method, recap and the voice rules."""
+    """Persona, teaching method, uploaded files, recap and the voice rules."""
     earlier = recap(history)
     parts = [
         persona,
         _core_method(),
         tutor_knowledge.PRESENTATION_GUIDE,
+        _study_material(""),
         f"{_RECAP_HEADER}\n{earlier}" if earlier else "",
         _VOICE_RULES,
     ]
@@ -158,7 +172,10 @@ def live_config(
     settings = types.FunctionDeclaration(
         **tutor_settings.declaration(), behavior=types.Behavior.NON_BLOCKING
     )
-    declarations = [board, settings]
+    study = types.FunctionDeclaration(
+        **tutor_knowledge.study_tool(), behavior=types.Behavior.NON_BLOCKING
+    )
+    declarations = [board, settings, study]
     if web_search:
         declarations.append(
             types.FunctionDeclaration(
@@ -749,7 +766,9 @@ class LiveBridge:
 
         self._turn_active = True
         args = call.args or {}
-        if call.name == tutor_search.TOOL_NAME and self._web_search:
+        searching = call.name == tutor_search.TOOL_NAME and self._web_search
+        # Both look something up and speak about it afterwards.
+        if searching or call.name == tutor_knowledge.STUDY_TOOL_NAME:
             self._start_search(session, call, args)
             return
         if call.name == BOARD_TOOL_NAME:
@@ -777,10 +796,14 @@ class LiveBridge:
 
     def _start_search(self, session: Any, call: Any, args: dict[str, Any]) -> None:
         """Search in the background, so that speech keeps flowing meanwhile."""
-        query = tutor_search.clean_query(args.get("query"))
+        web = call.name == tutor_search.TOOL_NAME
+        if web:
+            query = tutor_search.clean_query(args.get("query"))
+        else:
+            query = str(args.get("request") or "")[:500]
         turn_id = self._turn_id
         self._search_answer_due = True
-        if query:
+        if web and query:
             self._emit({"type": "searching", "turnId": turn_id, "query": query})
         key = call.id or f"search-{turn_id}-{len(self._searches)}"
         self._unanswered[key] = turn_id
@@ -794,12 +817,20 @@ class LiveBridge:
         from google.genai import types
 
         try:
-            try:
-                results = await tutor_search.search(query)
-            except Exception as exc:  # noqa: BLE001 — the tutor answers without it
-                logger.warning("Voice web search failed: %s", type(exc).__name__)
-                results = []
-            if results:
+            results = []
+            if call.name == tutor_search.TOOL_NAME:
+                try:
+                    results = await tutor_search.search(query)
+                except Exception as exc:  # noqa: BLE001 — answer without it
+                    logger.warning("Voice web search failed: %s", type(exc).__name__)
+            if call.name == tutor_knowledge.STUDY_TOOL_NAME:
+                found = await asyncio.to_thread(_study_material, query)
+                response = (
+                    {"result": found}
+                    if found
+                    else {"error": "No files have been uploaded to Study Material."}
+                )
+            elif results:
                 self._emit(
                     {
                         "type": "sources",
