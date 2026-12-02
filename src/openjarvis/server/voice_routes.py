@@ -2,7 +2,8 @@
 
 Client to server: first a JSON text frame ``{"type": "start", "v": 1,
 "adultConfirmed": true, "history": [{"role": "user"|"assistant", "text"}],
-"webSearch"?: "off", "assistant"?: "<assistant id>"}``,
+"webSearch"?: "off", "assistant"?: "<assistant id>",
+"detail"?: "full"|"step"}``,
 then binary frames of 16 kHz mono PCM16LE, ``{"type": "text", "text"}`` and
 ``{"type": "stop"}``.
 
@@ -95,6 +96,11 @@ def _history(items: Any) -> list[live_session.Turn]:
     return turns
 
 
+def _detail(value: Any) -> str:
+    """``full`` (the default) or ``step``; anything else means ``full``."""
+    return value if value in live_session.DETAILS else live_session.DETAIL_FULL
+
+
 def _persona(config: Any, assistant: Optional[assistants.Assistant] = None) -> str:
     """The same server persona that tutor chat uses."""
     return assistants.persona_prompt(assistant or assistants.BUILTIN, config)
@@ -168,6 +174,7 @@ async def live_voice(websocket: WebSocket) -> None:
             and assistant.feature("web_search"),
             tutor=assistant.tutor,
             languages=assistant.languages,
+            detail=_detail(start.get("detail")),
         )
     except Exception as exc:
         google_common.log_failure(logger, "Could not start a voice session", exc)

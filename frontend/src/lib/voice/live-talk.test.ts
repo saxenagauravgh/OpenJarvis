@@ -233,6 +233,7 @@ describe('a live session', () => {
         history: [{ role: 'user', text: 'Earlier' }],
         webSearch: 'auto',
         assistant: 'jee-tutor',
+        detail: 'full',
       },
     ]);
   });
@@ -243,6 +244,14 @@ describe('a live session', () => {
     const { socket } = await begin();
     socket().open();
     expect(socket().sent[0].webSearch).toBe('off');
+  });
+
+  it('asks for one step at a time when that is chosen', async () => {
+    const { useAppStore } = await import('../store');
+    useAppStore.getState().updateSettings({ voiceDetail: 'step' });
+    const { socket } = await begin();
+    socket().open();
+    expect(socket().sent[0].detail).toBe('step');
   });
 
   it('saves a search and its sources on the answer', async () => {

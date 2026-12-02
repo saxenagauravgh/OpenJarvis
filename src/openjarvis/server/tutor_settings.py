@@ -14,6 +14,7 @@ TOOL_NAME = "change_app_setting"
 CHOICES: dict[str, tuple[str, ...]] = {
     "theme": ("light", "dark", "system", "hud"),
     "font_size": ("small", "default", "large"),
+    "voice_detail": ("full", "step"),
     "model": (
         "gemini-2.5-flash",
         "gemini-3.5-flash-lite",
@@ -27,6 +28,7 @@ _LABELS = {
     "theme": "the theme",
     "font_size": "the text size",
     "voice_speed": "the speaking speed",
+    "voice_detail": "how much I say aloud at once",
     "model": "the AI model",
 }
 
@@ -42,7 +44,12 @@ def declaration() -> dict[str, Any]:
             "0.7 (slow) to 1.4 (fast), 1.0 is normal. A request to talk slower "
             "or faster is a settings request in any language: 'speak slowly', "
             "'thoda dheere bolo' or 'धीरे बोलो' means voice_speed 0.85; "
-            "'thoda tez bolo' means 1.2. Call this instead of just agreeing. "
+            "'thoda tez bolo' means 1.2. voice_detail: full (say the complete "
+            "answer in one go) or step (one point at a time, then pause). If "
+            "the user says you stopped too early, only read the first part, or "
+            "asks for the complete or whole answer, propose voice_detail full; "
+            "if they want it slower, in small pieces, propose step. "
+            "Call this instead of just agreeing. "
             "model: "
             + ", ".join(CHOICES["model"])
             + ". The user must confirm before anything changes. Do not call it "
@@ -83,7 +90,8 @@ def reply_for(action: Optional[dict[str, str]]) -> str:
     """What the tutor says alongside the proposal."""
     if action is None:
         return (
-            "I can only change the theme, text size, speaking speed or AI model, "
+            "I can only change the theme, text size, speaking speed, how much I "
+            "say aloud at once, or the AI model, "
             "using the options in this app."
         )
     return (

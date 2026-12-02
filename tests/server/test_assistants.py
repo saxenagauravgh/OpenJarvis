@@ -601,7 +601,7 @@ def test_voice_with_a_new_assistant_has_no_tutor_tools_or_wording(client):
 def test_voice_default_is_still_the_tutor(client):
     live, _ = voice(client)
     text = live.configs[0].system_instruction
-    assert PERSONA in text and "teacher at a desk" in text
+    assert PERSONA in text and "speaking aloud with the learner" in text
     names = [d.name for d in live.configs[0].tools[0].function_declarations]
     assert "read_study_material" in names and "web_search" in names
 

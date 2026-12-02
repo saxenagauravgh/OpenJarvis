@@ -100,6 +100,7 @@ export const startMessage = (
   adultConfirmed: boolean,
   webSearch: 'auto' | 'off',
   assistant?: string,
+  detail?: 'full' | 'step',
 ) =>
   JSON.stringify({
     type: 'start',
@@ -108,6 +109,7 @@ export const startMessage = (
     history,
     webSearch,
     ...(assistant ? { assistant } : {}),
+    ...(detail ? { detail } : {}),
   });
 
 export const textMessage = (value: string) => JSON.stringify({ type: 'text', text: value });

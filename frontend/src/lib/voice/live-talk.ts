@@ -106,6 +106,7 @@ export function startLiveTalk(handlers: LiveTalkHandlers): LiveTalk {
       adultConfirmed: app.adultConfirmed,
       webSearch: liveWebSearch(app.settings),
       assistant: app.activeAssistantId,
+      detail: app.settings.voiceDetail,
     },
     {
       onStatus: handlers.onStatus,

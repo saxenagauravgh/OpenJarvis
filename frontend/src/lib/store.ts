@@ -103,6 +103,8 @@ interface Settings {
   fontSize: 'small' | 'default' | 'large';
   /** How fast replies are read aloud; 1 is normal. */
   voiceSpeed: number;
+  /** Talk: 'full' says the whole answer at once, 'step' one point then a pause. */
+  voiceDetail: 'full' | 'step';
   /** Show developer tools (dashboard, agents, logs, system panel). */
   developerMode: boolean;
   defaultModel: string;
@@ -133,6 +135,7 @@ function loadSettings(): Settings {
     apiKey: '',
     fontSize: 'default',
     voiceSpeed: 1,
+    voiceDetail: 'full',
     developerMode: false,
     defaultModel: '',
     defaultAgent: '',

@@ -200,7 +200,7 @@ export interface ChatMessage {
 }
 
 export interface SettingAction {
-  setting: 'theme' | 'font_size' | 'voice_speed' | 'model';
+  setting: 'theme' | 'font_size' | 'voice_speed' | 'voice_detail' | 'model';
   value: string;
   status: 'proposed' | 'applied' | 'dismissed';
   /** What the setting was before it was applied, for Undo. */

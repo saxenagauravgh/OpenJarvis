@@ -64,8 +64,7 @@ _VOICE_RULES = """\
 ## Voice conversation
 You are speaking aloud with the learner. These rules override any earlier \
 formatting instructions.
-- Speak briefly and naturally, like a teacher at a desk: one step at a time, \
-then pause for the learner.
+- {pace}
 - Say mathematics in words. Never read LaTeX, symbols or markup aloud.
 - Put every equation and every worked step on the board with show_on_board \
 (Markdown, LaTeX allowed there), then still speak: explain what is on the board.
@@ -81,7 +80,7 @@ _NEUTRAL_VOICE_RULES = """\
 ## Voice conversation
 You are speaking aloud with the user. These rules override any earlier \
 formatting instructions.
-- Speak briefly and naturally, one point at a time, then pause for the user.
+- {pace}
 - Say mathematics in words. Never read LaTeX, symbols or markup aloud.
 - Put equations, lists and anything long on the board with show_on_board \
 (Markdown, LaTeX allowed there), then still speak: explain what is on the board.
@@ -89,15 +88,43 @@ formatting instructions.
 - If you could not hear or understand something, ask; do not guess."""
 
 
-def voice_rules(tutor: bool = True, languages: Sequence[str] = ALL_LANGUAGES) -> str:
-    """The spoken-conversation rules; the tutor's are fixed, others are neutral."""
+DETAIL_FULL = "full"
+DETAIL_STEP = "step"
+DETAILS = (DETAIL_FULL, DETAIL_STEP)
+
+_PACE = {
+    DETAIL_FULL: (
+        "Give the complete answer in one go: cover every part of what was asked, "
+        "in a natural spoken flow, with the main steps and a short example, "
+        "then at most one short question. Never stop after the first point and "
+        "wait. About two minutes of speech is the limit; if more is needed, say "
+        "so and offer to continue."
+    ),
+    DETAIL_STEP: (
+        "Speak briefly and naturally, like a teacher at a desk: one step at a "
+        "time, then pause for the learner."
+    ),
+}
+
+
+def voice_rules(
+    tutor: bool = True,
+    languages: Sequence[str] = ALL_LANGUAGES,
+    detail: str = DETAIL_FULL,
+) -> str:
+    """The spoken-conversation rules; the tutor's are fixed, others are neutral.
+
+    *detail* is ``"full"`` (the whole answer at once) or ``"step"`` (one point,
+    then a pause).
+    """
+    pace = _PACE.get(detail, _PACE[DETAIL_FULL])
     if tutor:
-        return _VOICE_RULES
+        return _VOICE_RULES.format(pace=pace)
     names = [_LANGUAGE_NAMES[x] for x in languages if x in _LANGUAGE_NAMES] or [
         "English"
     ]
     joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + f" or {names[-1]}"
-    return _NEUTRAL_VOICE_RULES.format(languages=joined)
+    return _NEUTRAL_VOICE_RULES.format(languages=joined, pace=pace)
 
 
 _RECAP_HEADER = (
@@ -168,6 +195,7 @@ def system_instruction(
     *,
     tutor: bool = True,
     languages: Sequence[str] = ALL_LANGUAGES,
+    detail: str = DETAIL_FULL,
 ) -> str:
     """Persona, teaching method, uploaded files, recap and the voice rules.
 
@@ -180,7 +208,7 @@ def system_instruction(
         tutor_knowledge.PRESENTATION_GUIDE,
         _study_material("") if tutor else "",
         f"{_RECAP_HEADER}\n{earlier}" if earlier else "",
-        voice_rules(tutor, languages),
+        voice_rules(tutor, languages, detail),
     ]
     return "\n\n".join(part for part in parts if part)
 
@@ -345,8 +373,10 @@ class LiveBridge:
         web_search: bool = True,
         tutor: bool = True,
         languages: Sequence[str] = ALL_LANGUAGES,
+        detail: str = DETAIL_FULL,
     ) -> None:
         self._client = client
+        self._detail = detail if detail in DETAILS else DETAIL_FULL
         self._tutor = tutor
         self._languages = tuple(languages)
         self._connect = connect
@@ -604,6 +634,7 @@ class LiveBridge:
                     self._history,
                     tutor=self._tutor,
                     languages=self._languages,
+                    detail=self._detail,
                 )
             context = None
             try:

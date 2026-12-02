@@ -958,3 +958,30 @@ def test_voice_says_so_when_nothing_is_uploaded(client, gemini, monkeypatch):
         wait_until(lambda: len(session.responses) == 1)
 
     assert "No files" in session.responses[0].response["error"]
+
+
+@pytest.mark.parametrize("tutor", [True, False])
+def test_voice_rules_follow_the_detail_setting(tutor):
+    full = live_session.voice_rules(tutor, ("en",), "full")
+    step = live_session.voice_rules(tutor, ("en",), "step")
+    odd = live_session.voice_rules(tutor, ("en",), "whatever")
+
+    assert "complete answer in one go" in full
+    assert "Never stop after the first point" in full
+    assert "one step at a time" in step or "one point at a time" in step
+    assert "complete answer in one go" not in step
+    assert odd == full  # anything unknown means the complete answer
+    assert "{" not in full and "{" not in step  # no unfilled placeholder
+
+
+@pytest.mark.parametrize(
+    ("sent", "expected"),
+    [(None, "full"), ("full", "full"), ("step", "step"), ("x", "full"), (5, "full")],
+)
+def test_voice_start_detail_reaches_the_instruction(client, gemini, sent, expected):
+    overrides = {} if sent is None else {"detail": sent}
+    with client.websocket_connect(URL) as ws:
+        ready(ws, **overrides)
+    instruction = gemini.configs[0].system_instruction
+    marker = "complete answer in one go"
+    assert (marker in instruction) == (expected == "full")

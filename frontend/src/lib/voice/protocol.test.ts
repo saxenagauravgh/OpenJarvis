@@ -82,6 +82,8 @@ describe('client messages', () => {
       webSearch: 'off',
     });
     expect(JSON.parse(startMessage([], true, 'auto', 'cook')).assistant).toBe('cook');
+    expect(JSON.parse(startMessage([], true, 'auto', undefined, 'step')).detail).toBe('step');
+    expect('detail' in JSON.parse(startMessage([], true, 'auto'))).toBe(false);
     expect(JSON.parse(textMessage('Why?'))).toEqual({ type: 'text', text: 'Why?' });
     expect(JSON.parse(stopMessage())).toEqual({ type: 'stop' });
   });
