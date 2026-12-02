@@ -49,7 +49,12 @@ def flag_injection(diff_text: str) -> list[str]:
     for line in diff_text.splitlines():
         if line.startswith(" "):
             continue
+        # File-name header lines carry long paths that look like encoded blobs;
+        # the patch validator already checks them strictly.
+        header = line.startswith(("--- ", "+++ ", "@@"))
         for name, pat in _INJECTION_PATTERNS:
+            if header and name == "base64-like blob":
+                continue
             if pat.search(line) and name not in reasons:
                 reasons.append(name)
     return reasons

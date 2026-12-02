@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -22,7 +23,17 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+)
 
 import httpx
 
@@ -106,8 +117,13 @@ def run_report_card(
     items: Optional[Sequence[Any]] = None,
     cases: Optional[Sequence[Any]] = None,
     score: Optional[Callable[[Any, str], Sequence[Any]]] = None,
+    keep_answers: bool = False,
 ) -> Dict[str, Any]:
-    """Run the report card. ``items``/``cases``/``score`` are for tests."""
+    """Run the report card. ``items``/``cases``/``score`` are for tests.
+
+    ``keep_answers`` adds ``answers`` (full text by item id, and by case id for
+    regression cases); off by default so saved reports stay small.
+    """
     if items is None:
         from openjarvis.evals.datasets.tutor_param import build_items
 
@@ -127,6 +143,7 @@ def run_report_card(
     concurrency = max(1, min(2, int(concurrency)))
 
     lock = threading.Lock()
+    answers: Dict[str, str] = {}
     state: Dict[str, Any] = {
         "cost": 0.0,
         "tokens": 0,
@@ -185,6 +202,8 @@ def run_report_card(
         reply = call(item.prompt, item.item_id)
         if reply is None:
             return None
+        if keep_answers:
+            answers[item.item_id] = reply.text or ""
         base = {
             "item_id": item.item_id,
             "topic": item.topic,
@@ -216,6 +235,8 @@ def run_report_card(
         reply = call(case.prompt, f"regression:{case.case_id}", attach)
         if reply is None:
             return None
+        if keep_answers:
+            answers[case.case_id] = reply.text or ""
         if reply.error:
             return {
                 "case_id": case.case_id,
@@ -281,6 +302,8 @@ def run_report_card(
         "month_spent_usd": round(ledger.spent(), 4),
         "month_cap_usd": ledger.cap,
     }
+    if keep_answers:
+        result["answers"] = answers
     return result
 
 
@@ -460,6 +483,7 @@ def save_result(result: Dict[str, Any], path: Path) -> Path:
 # managed server
 # --------------------------------------------------------------------------
 _PASS_THROUGH = ("PATH", "LANG", "TMPDIR")
+_SECRET_NAME = re.compile(r"key|token|secret|password|credential|auth", re.I)
 
 
 def build_child_env(
@@ -469,6 +493,8 @@ def build_child_env(
     home: Path,
     gemini_key: str,
     parent_env: Optional[Dict[str, str]] = None,
+    pythonpath: Optional[str] = None,
+    extra_env: Optional[Mapping[str, str]] = None,
 ) -> Dict[str, str]:
     """A minimal environment for the test server: nothing secret is inherited."""
     parent = os.environ if parent_env is None else parent_env
@@ -483,6 +509,16 @@ def build_child_env(
             KEY_NAME: gemini_key,
         }
     )
+    if pythonpath:
+        env["PYTHONPATH"] = str(pythonpath)
+    for name, value in (extra_env or {}).items():
+        if _SECRET_NAME.search(name) or not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]*", name
+        ):
+            raise GateConfigError(f"The environment name {name!r} is not allowed.")
+        if name in env:
+            raise GateConfigError(f"The environment name {name!r} is reserved.")
+        env[name] = str(value)
     return env
 
 
@@ -528,6 +564,8 @@ def managed_server(
     gemini_key: Optional[str] = None,
     startup_timeout: float = 90,
     wait: bool = True,
+    pythonpath: Optional[Any] = None,
+    extra_env: Optional[Mapping[str, str]] = None,
 ) -> Iterator[ServerInfo]:
     """Run a throwaway tutor server on *port* with a fresh home and its own key.
 
@@ -548,7 +586,18 @@ def managed_server(
             )
     api_key = secrets.token_urlsafe(32)
     home = Path(tempfile.mkdtemp(prefix="jarvis-reportcard-"))
-    env = build_child_env(port=port, api_key=api_key, home=home, gemini_key=gemini_key)
+    try:
+        env = build_child_env(
+            port=port,
+            api_key=api_key,
+            home=home,
+            gemini_key=gemini_key,
+            pythonpath=str(pythonpath) if pythonpath else None,
+            extra_env=extra_env,
+        )
+    except BaseException:
+        shutil.rmtree(home, ignore_errors=True)
+        raise
     cmd = list(command) if command else [
         sys.executable, "-m", "openjarvis.cli", "serve",
         "--host", "127.0.0.1", "--port", str(port),

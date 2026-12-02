@@ -127,6 +127,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     from openjarvis.cli.registry_cmd import registry
     from openjarvis.cli.report_card_cmd import report_card
     from openjarvis.cli.scheduler_cmd import scheduler
+    from openjarvis.cli.self_improve_cmd import self_improve
     from openjarvis.cli.self_update_cmd import self_update
     from openjarvis.cli.serve import serve
     from openjarvis.cli.skill_cmd import skill
@@ -170,6 +171,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     cli.add_command(tool, "tool")
     cli.add_command(registry, "registry")
     cli.add_command(report_card, "report-card")
+    cli.add_command(self_improve, "self-improve")
     cli.add_command(config, "config")
     cli.add_command(connect, "connect")
     cli.add_command(digest, "digest")

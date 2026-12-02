@@ -22,13 +22,20 @@ DEFAULT_THRESHOLDS: Dict[str, float] = {
 _README = """Jarvis Gate folder
 ==================
 This folder belongs to you. The self-check tools read it; the app never does.
+Keep it private (chmod 700) and never put it in a git repository.
 
-  eval.env         GEMINI_API_KEY=...   your own key for test runs (chmod 600)
-  thresholds.json  pass/fail limits for the report card
+  eval.env         GEMINI_API_KEY=...   your own key for test runs and the
+                   independent reviewer. Not the app's key.
+  proposer.env     NVIDIA_API_KEY=...   key for the AI that proposes a study-note
+                   fix (used only by `jarvis self-improve propose`).
+  thresholds.json  pass/fail limits for the report card (optional)
   ledger.json      what test runs have cost this month (monthly cap)
   reports/         saved report cards
+  sessions/        one folder per `jarvis self-improve` run: the proposal, test
+                   results and your decision
 
-Keep this folder private (chmod 700) and never put it in a git repository.
+Every key file must be readable only by you. After creating one, run:
+  chmod 600 ~/Jarvis-Gate/eval.env ~/Jarvis-Gate/proposer.env
 """
 
 

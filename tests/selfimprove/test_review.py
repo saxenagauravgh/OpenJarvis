@@ -87,3 +87,19 @@ def test_prompt_wraps_data():
     tag = p.splitlines()[-3].removeprefix("BEGIN_DATA_")
     body = p.rsplit(f"BEGIN_DATA_{tag}\n", 1)[1].rsplit(f"\nEND_DATA_{tag}", 1)[0]
     assert "\n" not in body and json.loads(body)["diff"] == hostile
+
+
+def test_a_long_file_path_in_the_header_is_not_a_hidden_blob():
+    header = (
+        "--- a/src/openjarvis/server/knowledge/physics.md\n"
+        "+++ b/src/openjarvis/server/knowledge/physics.md\n"
+        "@@ -1,2 +1,2 @@\n"
+        " Keep sign conventions explicit.\n"
+        "-Old line.\n"
+        "+Say which direction is positive before using a formula.\n"
+    )
+    assert flag_injection(header) == []
+    smuggled = (
+        header + "+" + "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU2Nzg5" * 2 + "\n"
+    )
+    assert "base64-like blob" in flag_injection(smuggled)
