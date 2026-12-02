@@ -855,7 +855,7 @@ export function SettingsPage() {
                 style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
               >
                 <option value="live">Live (Google, natural)</option>
-                <option value="standard">Standard (Rishi, Mac)</option>
+                <option value="standard">Standard (Rishi on Mac, Heera on Windows)</option>
               </select>
             </SettingRow>
             <SettingRow label="Speech-to-Text" description="Enable microphone input for voice dictation">
