@@ -8,6 +8,11 @@ on:
     paths:
       - 'frontend/**'
       - '.github/workflows/windows-desktop.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/windows-desktop.yml'
   workflow_dispatch:
 
 permissions:
