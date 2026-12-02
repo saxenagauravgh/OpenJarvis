@@ -177,7 +177,7 @@ class TestShellExecTool:
 
     def test_env_passthrough(self):
         """Verify that explicitly listed env vars ARE passed through."""
-        marker = "OPENJARVIS_TEST_PASSTHROUGH_67890"
+        marker = "TZ"
         os.environ[marker] = "allowed_value"
         try:
             tool = ShellExecTool()

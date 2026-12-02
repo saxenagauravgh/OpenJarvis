@@ -58,6 +58,7 @@ from openjarvis.core.types import (
 )
 from openjarvis.engine import google_common
 from openjarvis.server import (
+    assistants,
     attachments,
     cloud_router,
     tutor_attachments,
@@ -68,7 +69,6 @@ from openjarvis.server import (
 )
 from openjarvis.server.origin import require_trusted_origin
 from openjarvis.server.routes import (
-    _ensure_identity_prompt,
     _record_completed_exchange,
     _uses_direct_cloud_router,
 )
@@ -143,6 +143,8 @@ class TutorChatRequest(BaseModel):
     adultConfirmed: Any = False
     webSearch: Literal["auto", "always", "deep", "off"] = "auto"
     team: bool = False
+    #: An assistant id; the active assistant when omitted.
+    assistant: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +153,10 @@ class _Options:
     team: bool = False
     #: What the learner typed, oldest first, without anything the server added.
     typed: tuple[str, ...] = ()
+    #: False for an assistant made by the user: no app-settings tool, its own
+    #: trace label, and nothing goes into the tutor's shared memory.
+    tutor: bool = True
+    agent: str = "tutor"
 
 
 @dataclass(frozen=True)
@@ -221,16 +227,25 @@ def _conversation(turns: list[TutorMessage]) -> list[Message]:
     return messages
 
 
-def _with_reference_notes(messages: list[Message]) -> list[Message]:
-    """Append the relevant subject and teaching notes to the system prompt."""
+def _with_reference_notes(
+    messages: list[Message], assistant: Optional[assistants.Assistant] = None
+) -> list[Message]:
+    """Append the relevant subject and teaching notes to the system prompt.
+
+    The presentation guide is for every assistant. Subject notes and Study
+    Material only for an assistant with those features (the tutor, by default).
+    """
     questions = [m.text for m in messages if m.role == Role.USER and m.text]
     parts: list[str] = [PRESENTATION_GUIDE]
+    notes_on = assistant is None or assistant.feature("subject_notes")
+    material_on = assistant is None or assistant.feature("study_material")
     try:
-        parts.append(select_notes(questions))
+        if notes_on:
+            parts.append(select_notes(questions))
     except Exception:
         logger.warning("Could not add tutor reference notes", exc_info=True)
     try:
-        if questions:
+        if questions and material_on:
             parts.append(study_material(questions, DEFAULT_CONFIG_DIR / "knowledge.db"))
     except Exception:
         logger.warning("Could not read the uploaded documents", exc_info=True)
@@ -374,6 +389,8 @@ def _record(
     usage: dict[str, int],
     started_at: float,
     first_token_at: float,
+    agent: str = "tutor",
+    remember: bool = True,
 ) -> None:
     """Best-effort trace, telemetry and memory; never affects the reply."""
     ended_at = time.time()
@@ -387,7 +404,7 @@ def _record(
             result=answer,
             model=candidate.model,
             engine=engine,
-            agent="tutor",
+            agent=agent,
             started_at=started_at,
             ended_at=ended_at,
         )
@@ -429,6 +446,8 @@ def _record(
         except Exception:  # noqa: BLE001
             logger.debug("Tutor telemetry failed", exc_info=True)
 
+    if not remember:
+        return
     _record_completed_exchange(
         getattr(state, "memory_service", None),
         query,
@@ -632,7 +651,8 @@ async def _tutor_events(
             while True:
                 functions: list[dict[str, Any]] = []
                 if candidate.provider == "gemini" and not (checking or no_functions):
-                    functions.append(tutor_settings.declaration())
+                    if options.tutor:
+                        functions.append(tutor_settings.declaration())
                     if may_search:
                         functions.append(tutor_search.declaration())
                 declared = {f["name"] for f in functions}
@@ -747,6 +767,8 @@ async def _tutor_events(
                     usage=usage,
                     started_at=started_at,
                     first_token_at=first_token_at,
+                    agent=options.agent,
+                    remember=options.tutor,
                 )
             except Exception:  # noqa: BLE001 — bookkeeping never breaks a reply
                 logger.debug("Tutor bookkeeping failed", exc_info=True)
@@ -861,9 +883,17 @@ async def tutor_chat(body: TutorChatRequest, request: Request):
         (m.text for m in reversed(messages) if m.role == Role.USER and m.text), ""
     )
     state = request.app.state
+    try:
+        assistant = await asyncio.to_thread(assistants.get, body.assistant)
+    except assistants.AssistantError as exc:
+        raise HTTPException(
+            status_code=exc.status, detail={"code": exc.code, "message": exc.message}
+        ) from None
     options = _Options(
-        web_search=body.webSearch,
-        team=body.team,
+        web_search=body.webSearch if assistant.feature("web_search") else "off",
+        team=body.team and assistant.feature("expert_team"),
+        tutor=assistant.tutor,
+        agent="tutor" if assistant.tutor else assistant.id,
         typed=tuple(
             turn.content.strip()
             for turn in body.messages
@@ -871,8 +901,10 @@ async def tutor_chat(body: TutorChatRequest, request: Request):
         ),
     )
     model = body.model.strip() or getattr(state, "model", "") or LOCAL_FALLBACK_MODEL
-    messages = _ensure_identity_prompt(messages, getattr(state, "config", None))
-    messages = _with_reference_notes(messages)
+    messages = await asyncio.to_thread(
+        assistants.apply_identity, messages, assistant, getattr(state, "config", None)
+    )
+    messages = await asyncio.to_thread(_with_reference_notes, messages, assistant)
 
     return StreamingResponse(
         _guarded(_tutor_events(model, messages, query, state, options)),

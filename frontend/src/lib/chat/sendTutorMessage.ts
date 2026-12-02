@@ -1,5 +1,7 @@
-import { useAppStore, generateId } from '../store';
-import { streamTutorChat } from '../sse';
+import { useAppStore, generateId, selectActiveAssistant } from '../store';
+import { capabilities, DEFAULT_ASSISTANT_ID } from '../assistants';
+import { toast } from 'sonner';
+import { streamTutorChat, type TutorChatRequest } from '../sse';
 import { fetchSavings } from '../api';
 import { buildTutorHistory } from './history';
 import { addQuery, mergeSources, requestOptions, tutorChoices, updateTeam } from './web';
@@ -124,6 +126,20 @@ export function continueTutorMessage(
   });
 }
 
+async function recoverFromUnknownAssistant(): Promise<void> {
+  const store = useAppStore.getState();
+  await store.refreshAssistants();
+  const state = useAppStore.getState();
+  if (!state.assistants.some((a) => a.id === state.activeAssistantId)) {
+    try {
+      await state.activateAssistant(DEFAULT_ASSISTANT_ID);
+    } catch {
+      useAppStore.setState({ activeAssistantId: DEFAULT_ASSISTANT_ID });
+    }
+  }
+  toast.error('That assistant is no longer available. Switched back to the tutor.');
+}
+
 async function streamReply(
   convId: string,
   model: string,
@@ -180,12 +196,25 @@ async function streamReply(
   let webSearches: string[] = [];
   let webSources: WebSource[] = [];
   let team: TeamProgress[] = [];
-  const { settings, adultConfirmed } = useAppStore.getState();
-  const options = requestOptions(question.choices ?? tutorChoices(settings), settings);
+  const { settings, adultConfirmed, activeAssistantId } = useAppStore.getState();
+  const options = requestOptions(
+    question.choices ?? tutorChoices(settings),
+    settings,
+    capabilities(selectActiveAssistant(useAppStore.getState())),
+  );
+  // Old conversations are not rewritten: each request names the assistant
+  // that is active now.
+  const request: TutorChatRequest = {
+    model,
+    messages: history,
+    adultConfirmed,
+    ...options,
+    ...(activeAssistantId ? { assistant: activeAssistantId } : {}),
+  };
 
   try {
     for await (const event of streamTutorChat(
-      { model, messages: history, adultConfirmed, ...options },
+      request,
       controller.signal,
     )) {
       if (controller.signal.aborted) break;
@@ -289,6 +318,10 @@ async function streamReply(
       ? `Chat error (${error.code}): ${error.message}`
       : `Response: ${content.length} chars`,
   });
+  // The chosen assistant was deleted elsewhere: go back to what the server has.
+  if (error?.code === 'unknown_assistant') {
+    void recoverFromUnknownAssistant();
+  }
   // The server did not accept the confirmation: ask again.
   if (error?.code === 'age_unconfirmed') store.revokeAdultConfirmation();
 

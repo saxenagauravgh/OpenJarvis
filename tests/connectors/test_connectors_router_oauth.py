@@ -255,6 +255,12 @@ def test_google_client_pair_detection_unaffected_by_generalization(
     assert saved["client_id"] == _CLIENT_ID
 
 
+def _state(connector_id: str) -> str:
+    from openjarvis.server.connectors_router import _mint_oauth_state
+
+    return _mint_oauth_state(connector_id)
+
+
 # ---------------------------------------------------------------------------
 # Defect C-1 — GET /oauth/start must redirect (was HTTP 422)
 # ---------------------------------------------------------------------------
@@ -301,7 +307,10 @@ def test_oauth_callback_exchanges_and_connects(
         "expires_in": 3600,
     }
     with patch.object(oauth_mod, "_exchange_token", return_value=fake_tokens) as ex:
-        resp = client.get("/v1/connectors/gdrive/oauth/callback?code=authcode123")
+        resp = client.get(
+            "/v1/connectors/gdrive/oauth/callback?code=authcode123&state="
+            + _state("gdrive")
+        )
 
     assert resp.status_code == 200, resp.text
     assert "Connected!" in resp.text
@@ -324,7 +333,10 @@ def test_oauth_callback_exchanges_and_connects(
 
 
 def test_oauth_callback_error_param_renders_failure(client: TestClient) -> None:
-    resp = client.get("/v1/connectors/gdrive/oauth/callback?error=access_denied")
+    resp = client.get(
+        "/v1/connectors/gdrive/oauth/callback?error=access_denied&state="
+        + _state("gdrive")
+    )
     assert resp.status_code == 400
     assert "access_denied" in resp.text
 
@@ -340,7 +352,9 @@ def test_oauth_callback_exchange_failure_renders_error(
         raise RuntimeError("token endpoint 400")
 
     with patch.object(oauth_mod, "_exchange_token", side_effect=_boom):
-        resp = client.get("/v1/connectors/gdrive/oauth/callback?code=bad")
+        resp = client.get(
+            "/v1/connectors/gdrive/oauth/callback?code=bad&state=" + _state("gdrive")
+        )
 
     assert resp.status_code == 500
     assert "Token Exchange Failed" in resp.text
@@ -359,7 +373,10 @@ def test_oauth_callback_rejects_missing_access_token_without_false_success(
         "_exchange_token",
         return_value={"refresh_token": "refresh-only"},
     ):
-        resp = client.get("/v1/connectors/spotify/oauth/callback?code=bad-payload")
+        resp = client.get(
+            "/v1/connectors/spotify/oauth/callback?code=bad-payload&state="
+            + _state("spotify")
+        )
 
     assert resp.status_code == 500
     assert "Token Exchange Failed" in resp.text
@@ -370,3 +387,200 @@ def test_oauth_callback_rejects_missing_access_token_without_false_success(
     from openjarvis.connectors.spotify import SpotifyConnector
 
     assert SpotifyConnector().is_connected() is False
+
+
+# ---------------------------------------------------------------------------
+# State-checked OAuth flow under API-key auth
+# ---------------------------------------------------------------------------
+
+_KEY = "oj_sk_oauth_test"
+_AUTH = {"Authorization": f"Bearer {_KEY}"}
+
+
+@pytest.fixture()
+def keyed_client(hermetic_connectors: Path) -> Iterator[TestClient]:
+    from openjarvis.server.auth_middleware import AuthMiddleware
+    from openjarvis.server.connectors_router import (
+        _oauth_states,
+        create_connectors_router,
+    )
+
+    _oauth_states.clear()
+    app = FastAPI()
+    app.include_router(create_connectors_router())
+    app.add_middleware(AuthMiddleware, api_key=_KEY)
+    with TestClient(app) as c:
+        c.post(
+            "/v1/connectors/gdrive/connect",
+            json={"code": _CLIENT_PAIR},
+            headers=_AUTH,
+        )
+        yield c
+    _oauth_states.clear()
+
+
+def _begin(client: TestClient, connector_id: str = "gdrive") -> str:
+    from urllib.parse import parse_qs, urlsplit
+
+    resp = client.post(f"/v1/connectors/{connector_id}/oauth/begin", headers=_AUTH)
+    assert resp.status_code == 200, resp.text
+    url = resp.json()["url"]
+    assert url.startswith("https://accounts.google.com/")
+    query = parse_qs(urlsplit(url).query)
+    assert query["redirect_uri"][0].endswith(
+        f"/v1/connectors/{connector_id}/oauth/callback"
+    )
+    return query["state"][0]
+
+
+def _callback(client: TestClient, state: str | None, connector_id: str = "gdrive"):
+    import openjarvis.connectors.oauth as oauth_mod
+
+    suffix = f"&state={state}" if state is not None else ""
+    with patch.object(
+        oauth_mod,
+        "_exchange_token",
+        return_value={"access_token": "ya29.X", "refresh_token": "1//X"},
+    ) as ex:
+        resp = client.get(
+            f"/v1/connectors/{connector_id}/oauth/callback?code=abc{suffix}"
+        )
+    return resp, ex
+
+
+def test_oauth_begin_requires_the_api_key(keyed_client: TestClient) -> None:
+    assert keyed_client.post("/v1/connectors/gdrive/oauth/begin").status_code == 401
+    assert (
+        keyed_client.post(
+            "/v1/connectors/gdrive/oauth/begin",
+            headers={"Authorization": "Bearer wrong"},
+        ).status_code
+        == 401
+    )
+
+
+def test_oauth_start_also_requires_key_and_carries_state(
+    keyed_client: TestClient,
+) -> None:
+    assert (
+        keyed_client.get(
+            "/v1/connectors/gdrive/oauth/start", follow_redirects=False
+        ).status_code
+        == 401
+    )
+    resp = keyed_client.get(
+        "/v1/connectors/gdrive/oauth/start", headers=_AUTH, follow_redirects=False
+    )
+    assert resp.status_code in (302, 307)
+    assert "state=" in resp.headers["location"]
+
+
+def test_oauth_states_are_fresh_per_call(keyed_client: TestClient) -> None:
+    assert _begin(keyed_client) != _begin(keyed_client)
+
+
+def test_callback_correct_state_succeeds_without_key_and_is_single_use(
+    keyed_client: TestClient,
+) -> None:
+    state = _begin(keyed_client)
+    resp, ex = _callback(keyed_client, state)
+    assert resp.status_code == 200, resp.text
+    assert "Connected!" in resp.text
+    ex.assert_called_once()
+
+    replay, ex2 = _callback(keyed_client, state)
+    assert replay.status_code == 400
+    ex2.assert_not_called()
+
+
+@pytest.mark.parametrize("variant", ["missing", "wrong", "empty"])
+def test_callback_bad_state_never_exchanges(
+    keyed_client: TestClient, variant: str
+) -> None:
+    _begin(keyed_client)
+    state = {"missing": None, "wrong": "not-a-real-state", "empty": ""}[variant]
+    resp, ex = _callback(keyed_client, state)
+    assert resp.status_code == 400
+    assert "Authorization expired or invalid" in resp.text
+    assert "Start again from OpenJarvis" in resp.text
+    ex.assert_not_called()
+
+
+def test_callback_state_bound_to_other_connector(keyed_client: TestClient) -> None:
+    state = _begin(keyed_client, "gdrive")
+    resp, ex = _callback(keyed_client, state, connector_id="gmail")
+    assert resp.status_code == 400
+    ex.assert_not_called()
+    # The failed attempt consumed it: the right connector cannot reuse it.
+    again, ex2 = _callback(keyed_client, state, connector_id="gdrive")
+    assert again.status_code == 400
+    ex2.assert_not_called()
+
+
+def test_callback_expired_state(
+    keyed_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import openjarvis.server.connectors_router as cr
+
+    state = _begin(keyed_client)
+    real = cr.time.monotonic()
+    monkeypatch.setattr(
+        cr.time, "monotonic", lambda: real + cr._OAUTH_STATE_TTL_SECONDS + 1
+    )
+    resp, ex = _callback(keyed_client, state)
+    assert resp.status_code == 400
+    ex.assert_not_called()
+
+
+def test_state_store_is_capped_and_evicts_oldest(keyed_client: TestClient) -> None:
+    import openjarvis.server.connectors_router as cr
+
+    first = _begin(keyed_client)
+    for _ in range(cr._OAUTH_STATE_MAX + 5):
+        _begin(keyed_client)
+    assert len(cr._oauth_states) <= cr._OAUTH_STATE_MAX
+    resp, ex = _callback(keyed_client, first)
+    assert resp.status_code == 400
+    ex.assert_not_called()
+
+
+def test_provider_error_is_escaped_and_needs_state(keyed_client: TestClient) -> None:
+    state = _begin(keyed_client)
+    resp = keyed_client.get(
+        "/v1/connectors/gdrive/oauth/callback"
+        f"?error=%3Cscript%3Ex%3C/script%3E&state={state}"
+    )
+    assert resp.status_code == 400
+    assert "<script>x" not in resp.text
+    assert "&lt;script&gt;" in resp.text
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("post", "/v1/connectors/gdrive/oauth/callback"),
+        ("put", "/v1/connectors/gdrive/oauth/callback"),
+        ("get", "/v1/connectors/gdrive/oauth/callback/"),
+        ("get", "/v1/connectors/gdrive/oauth/callback/extra"),
+        ("get", "/v1/connectors/gdrive/extra/oauth/callback"),
+        ("get", "/v1/connectors/gd rive/oauth/callback"),
+        ("get", "/v1/connectors/gdrive/oauth/start"),
+        ("get", "/v1/connectors/gdrive/sync"),
+        ("get", "/v1/connectors"),
+    ],
+)
+def test_callback_exemption_is_get_and_exact_path_only(
+    keyed_client: TestClient, method: str, path: str
+) -> None:
+    assert getattr(keyed_client, method)(path).status_code == 401
+
+
+def test_requires_auth_helper_signature() -> None:
+    from openjarvis.server.auth_middleware import AuthMiddleware
+
+    ra = AuthMiddleware._requires_auth
+    assert ra("/v1/connectors/gdrive/oauth/callback", "GET") is False
+    assert ra("/v1/connectors/gdrive/oauth/callback", "POST") is True
+    assert ra("/v1/connectors/gdrive/oauth/callback") is True  # unknown method
+    assert ra("/v1/models") is True
+    assert ra("/health") is False

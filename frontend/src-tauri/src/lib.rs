@@ -393,6 +393,286 @@ fn project_root_near_executable(exe: &std::path::Path) -> Option<std::path::Path
 }
 
 // ---------------------------------------------------------------------------
+// Per-launch local API key
+// ---------------------------------------------------------------------------
+//
+// The desktop app starts `jarvis serve` with a random OPENJARVIS_API_KEY and
+// the webview sends it as a Bearer token on every request. This stops
+// websites open in a browser, other host names and stray local clients that do
+// not know the key from using the local server. It does NOT stop malware
+// running as the same user: the key is also written to
+// ~/.openjarvis/local-api-key (mode 0600) so same-user CLI tools and tests can
+// talk to the server.
+
+static LOCAL_API_KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn local_api_key_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(home_dir())
+        .join(".openjarvis")
+        .join("local-api-key")
+}
+
+fn write_local_api_key_file(key: &str) -> std::io::Result<()> {
+    write_key_file_at(&local_api_key_path(), key)
+}
+
+/// Create `dir` (and parents) with mode 0700 on unix if it does not exist.
+fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(dir)
+}
+
+/// Write the key atomically: a 0600 temp file in the same directory, then
+/// rename over the destination (no window where the file is missing/partial).
+fn write_key_file_at(path: &std::path::Path, key: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no parent dir"))?;
+    create_private_dir(dir)?;
+    let tmp = dir.join(format!(".local-api-key.tmp.{}", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let res = (|| {
+        let mut f = opts.open(&tmp)?;
+        f.write_all(key.as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
+}
+
+/// The random key for this launch (created on first use, 256 bits, hex).
+fn local_api_key() -> &'static str {
+    LOCAL_API_KEY.get_or_init(|| {
+        let mut buf = [0u8; 32];
+        getrandom::fill(&mut buf).expect("OS random number generator unavailable");
+        let key: String = buf.iter().map(|b| format!("{:02x}", b)).collect();
+        if let Err(e) = write_local_api_key_file(&key) {
+            eprintln!("Warning: could not write local API key file: {}", e);
+        }
+        key
+    })
+}
+
+#[tauri::command]
+fn get_local_api_key() -> String {
+    local_api_key().to_string()
+}
+
+/// True only for `http://<127.0.0.1|localhost|[::1]>:<port>/...` with no
+/// userinfo. Parsed (not prefix-matched) so `http://127.0.0.1:8000@evil.com/`
+/// and `http://127.0.0.1.evil.com:8000/` are rejected. The key must never be
+/// sent anywhere else.
+fn is_local_server_url_for(url: &str, port: u16) -> bool {
+    let Ok(u) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    if u.scheme() != "http" || !u.username().is_empty() || u.password().is_some() {
+        return false;
+    }
+    if u.port() != Some(port) {
+        return false;
+    }
+    matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+}
+
+fn is_local_server_url(url: &str) -> bool {
+    is_local_server_url_for(url, JARVIS_PORT)
+}
+
+fn with_local_auth(rb: reqwest::RequestBuilder, url: &str) -> reqwest::RequestBuilder {
+    if is_local_server_url(url) {
+        rb.bearer_auth(local_api_key())
+    } else {
+        rb
+    }
+}
+
+async fn local_get(url: impl AsRef<str>) -> Result<reqwest::Response, reqwest::Error> {
+    let url = url.as_ref();
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    with_local_auth(client.get(url), url).send().await
+}
+
+const HEALTH_PROOF_MESSAGE: &[u8] = b"openjarvis-health-v1";
+const HEALTH_PROOF_HEADER: &str = "x-openjarvis-proof";
+
+/// Lowercase hex HMAC-SHA256(key bytes, "openjarvis-health-v1"). The server
+/// returns this in `X-OpenJarvis-Proof` on GET /health so the app can tell it
+/// holds this launch's key without ever sending the key.
+fn health_proof(key: &str) -> String {
+    use hmac::{Hmac, Mac};
+    let mut mac = <Hmac<sha2::Sha256> as Mac>::new_from_slice(key.as_bytes())
+        .expect("HMAC accepts any key length");
+    mac.update(HEALTH_PROOF_MESSAGE);
+    mac.finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect()
+}
+
+/// Constant-time comparison of the received proof against the expected one.
+fn proof_matches(expected: &str, received: Option<&str>) -> bool {
+    let Some(r) = received else { return false };
+    let (a, b) = (expected.as_bytes(), r.trim().as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// True only if the server answering /health proves it holds this launch's
+/// key. The key is never sent; a keyless or differently-keyed server (or a
+/// rogue listener) is not adopted.
+fn response_proves_our_key(resp: &reqwest::Response) -> bool {
+    let got = resp
+        .headers()
+        .get(HEALTH_PROOF_HEADER)
+        .and_then(|v| v.to_str().ok());
+    proof_matches(&health_proof(local_api_key()), got)
+}
+
+// ---------------------------------------------------------------------------
+// Orphan / port-conflict recovery (unix only for the process handling)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, PartialEq, Eq)]
+enum PortConflict {
+    /// A leftover `jarvis serve` recorded in server.pid that owns the port.
+    OurOrphan(u32),
+    Foreign,
+}
+
+fn parse_pid_file(text: &str) -> Option<u32> {
+    text.trim().parse::<u32>().ok().filter(|p| *p > 1)
+}
+
+fn parse_lsof_pids(text: &str) -> Vec<u32> {
+    text.lines()
+        .filter_map(|l| l.trim().parse::<u32>().ok())
+        .collect()
+}
+
+fn command_is_jarvis_serve(cmd: &str) -> bool {
+    let tokens: Vec<&str> = cmd.split_whitespace().collect();
+    let mut found_jarvis = false;
+    for token in tokens {
+        let file_name = token.rsplit('/').next().unwrap_or(token);
+        if file_name == "jarvis" {
+            found_jarvis = true;
+        } else if found_jarvis && token == "serve" {
+            return true;
+        }
+    }
+    false
+}
+
+fn decide_port_conflict(
+    pid_file_pid: Option<u32>,
+    pid_command: Option<&str>,
+    listener_pids: &[u32],
+) -> PortConflict {
+    match (pid_file_pid, pid_command) {
+        (Some(pid), Some(cmd))
+            if command_is_jarvis_serve(cmd) && listener_pids.contains(&pid) =>
+        {
+            PortConflict::OurOrphan(pid)
+        }
+        _ => PortConflict::Foreign,
+    }
+}
+
+fn port_conflict_message(port: u16, command_hint: &str) -> String {
+    format!(
+        "Another program is using the port OpenJarvis needs ({}). Quit it or restart your Mac, then open OpenJarvis again.\n\nTechnical hint: port {}; to identify it run `{}`.",
+        port, port, command_hint
+    )
+}
+
+#[cfg(unix)]
+fn run_capture(prog: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(prog).args(args).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[cfg(unix)]
+fn classify_port_conflict(port: u16) -> PortConflict {
+    let pid_path = std::path::PathBuf::from(home_dir())
+        .join(".openjarvis")
+        .join("server.pid");
+    let pid = std::fs::read_to_string(pid_path)
+        .ok()
+        .and_then(|t| parse_pid_file(&t));
+    let Some(p) = pid else { return PortConflict::Foreign };
+    let cmd = run_capture("ps", &["-o", "command=", "-p", &p.to_string()]);
+    let listeners = run_capture(
+        "lsof",
+        &["-nP", &format!("-iTCP:{}", port), "-sTCP:LISTEN", "-t"],
+    )
+    .map(|t| parse_lsof_pids(&t))
+    .unwrap_or_default();
+    decide_port_conflict(Some(p), cmd.as_deref(), &listeners)
+}
+
+#[cfg(not(unix))]
+fn classify_port_conflict(_port: u16) -> PortConflict {
+    PortConflict::Foreign
+}
+
+/// SIGTERM the verified orphan and wait up to ~5 s for the port to free.
+#[cfg(unix)]
+async fn terminate_orphan(pid: u32, port: u16) -> bool {
+    let output = run_capture("ps", &["-o", "command=", "-p", &pid.to_string()]);
+    if output.is_none() || !command_is_jarvis_serve(&output.unwrap()) {
+        return false;
+    }
+    let _ = std::process::Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status();
+    for _ in 0..25 {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(not(unix))]
+async fn terminate_orphan(_pid: u32, _port: u16) -> bool {
+    false
+}
+
+/// Called when something on the port is not a server we can adopt. Returns
+/// Ok(()) if the port is now free (verified orphan stopped), else the
+/// plain-language error to show.
+async fn resolve_port_conflict() -> Result<(), String> {
+    match classify_port_conflict(JARVIS_PORT) {
+        PortConflict::OurOrphan(pid) if terminate_orphan(pid, JARVIS_PORT).await => Ok(()),
+        _ => Err(port_conflict_message(JARVIS_PORT, &port_owner_hint())),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // BackendManager — owns the Ollama + Jarvis server child processes
 // ---------------------------------------------------------------------------
 
@@ -1406,17 +1686,28 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                 // etc.) and we don't want to claim ready off a 2-second
                 // snapshot. Small sleep between to give the server room.
                 tokio::time::sleep(Duration::from_millis(500)).await;
-                let confirm = client
+                // Neither probe sends the key; adoption requires the HMAC proof.
+                let first_proof = response_proves_our_key(&resp);
+                let (confirm, confirm_proof) = match client
                     .get(format!("http://127.0.0.1:{}/health", JARVIS_PORT))
                     .send()
                     .await
-                    .map(|r| r.status().is_success())
-                    .unwrap_or(false);
+                {
+                    Ok(r) => (r.status().is_success(), first_proof && response_proves_our_key(&r)),
+                    Err(_) => (false, false),
+                };
                 if !confirm {
                     // First probe was 2xx but the second wasn't — fall
                     // through to the spawn path. The server probably went
                     // away between probes.
                     // (No early return — we want to spawn our own.)
+                } else if !confirm_proof {
+                    if let Err(msg) = resolve_port_conflict().await {
+                        let mut s = status.lock().await;
+                        s.error = Some(msg);
+                        return;
+                    }
+                    // Orphan stopped: fall through and start our own server.
                 } else {
                     // A newly staged key may only enter a child process that
                     // this desktop instance launched. A listener that merely
@@ -1471,20 +1762,14 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                 ));
                 return;
             }
-            Ok(resp) => {
-                // Something else (a different web server, a stale process,
-                // a 4xx-returning instance) is on our port. Don't kill it —
-                // give the user actionable info instead.
-                let mut s = status.lock().await;
-                s.error = Some(format!(
-                    "Port {} is already in use by another service (it answered \
-                     /health with HTTP {}). Stop that service or change the \
-                     OpenJarvis port, then relaunch.\n\nTo identify it:\n  {}",
-                    JARVIS_PORT,
-                    resp.status(),
-                    port_owner_hint(),
-                ));
-                return;
+            Ok(_) => {
+                // Something else is on our port. Only a verified orphan of
+                // this app is ever stopped; anything else gets a plain error.
+                if let Err(msg) = resolve_port_conflict().await {
+                    let mut s = status.lock().await;
+                    s.error = Some(msg);
+                    return;
+                }
             }
             Err(_) => {
                 // Nothing listening — proceed to the normal spawn path.
@@ -1615,6 +1900,9 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     for (key, value) in cloud_keys_for_inference(&cfg) {
         cmd.env(&key, &value);
     }
+    // Per-launch local access key: the server's AuthMiddleware then rejects
+    // every /v1 and /api request that lacks it.
+    cmd.env("OPENJARVIS_API_KEY", local_api_key());
     let jarvis_child = spawn_owned_child(&mut cmd);
 
     match jarvis_child {
@@ -1744,6 +2032,14 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
 // Tauri commands
 // ---------------------------------------------------------------------------
 
+/// Substitute the key placeholder FIRST so saved messages containing the
+/// literal placeholder can never receive the key.
+fn fill_overlay_template(html: &str, saved: &str, cloud: &str, key: &str) -> String {
+    html.replace("__LOCAL_API_KEY__", key)
+        .replace("__CLOUD_MODELS__", cloud)
+        .replace("__SAVED_MESSAGES__", saved)
+}
+
 fn api_base() -> String {
     format!("http://127.0.0.1:{}", JARVIS_PORT)
 }
@@ -1802,7 +2098,7 @@ async fn check_health(api_url: String) -> Result<serde_json::Value, String> {
             api_url
         }
     );
-    let resp = reqwest::get(&url)
+    let resp = local_get(&url)
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1817,7 +2113,7 @@ async fn fetch_energy(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/telemetry/energy", base))
+    let resp = local_get(format!("{}/v1/telemetry/energy", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1832,7 +2128,7 @@ async fn fetch_telemetry(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/telemetry/stats", base))
+    let resp = local_get(format!("{}/v1/telemetry/stats", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1847,7 +2143,7 @@ async fn fetch_traces(api_url: String, limit: u32) -> Result<serde_json::Value, 
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/traces?limit={}", base, limit))
+    let resp = local_get(format!("{}/v1/traces?limit={}", base, limit))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1862,7 +2158,7 @@ async fn fetch_trace(api_url: String, trace_id: String) -> Result<serde_json::Va
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/traces/{}", base, trace_id))
+    let resp = local_get(format!("{}/v1/traces/{}", base, trace_id))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1877,7 +2173,7 @@ async fn fetch_learning_stats(api_url: String) -> Result<serde_json::Value, Stri
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/learning/stats", base))
+    let resp = local_get(format!("{}/v1/learning/stats", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1892,7 +2188,7 @@ async fn fetch_learning_policy(api_url: String) -> Result<serde_json::Value, Str
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/learning/policy", base))
+    let resp = local_get(format!("{}/v1/learning/policy", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1907,7 +2203,7 @@ async fn fetch_memory_stats(api_url: String) -> Result<serde_json::Value, String
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/memory/stats", base))
+    let resp = local_get(format!("{}/v1/memory/stats", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1927,8 +2223,8 @@ async fn search_memory(
         api_url
     };
     let client = reqwest::Client::new();
-    let resp = client
-        .post(format!("{}/v1/memory/search", base))
+    let search_url = format!("{}/v1/memory/search", base);
+    let resp = with_local_auth(client.post(&search_url), &search_url)
         .json(&serde_json::json!({"query": query, "top_k": top_k}))
         .send()
         .await
@@ -1945,7 +2241,7 @@ async fn fetch_agents(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/agents", base))
+    let resp = local_get(format!("{}/v1/agents", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1960,7 +2256,7 @@ async fn fetch_models(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/models", base))
+    let resp = local_get(format!("{}/v1/models", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -2007,6 +2303,7 @@ async fn run_jarvis_command(args: Vec<String>) -> Result<String, String> {
     // command forever — the "Start" button never resolved (#531). Spawn it
     // detached instead, drain stderr (a full 4 KB Windows pipe can otherwise
     // stall the child mid-startup, #309), and poll /health for readiness.
+    cmd.env("OPENJARVIS_API_KEY", local_api_key());
     cmd.stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
     let mut child = cmd
@@ -2063,7 +2360,7 @@ async fn fetch_savings(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/savings", base))
+    let resp = local_get(format!("{}/v1/savings", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -2088,8 +2385,7 @@ async fn transcribe_audio(
 
     let form = reqwest::multipart::Form::new().part("file", part);
 
-    let resp = client
-        .post(&url)
+    let resp = with_local_auth(client.post(&url), &url)
         .multipart(form)
         .send()
         .await
@@ -2367,8 +2663,7 @@ async fn reload_cloud_keys_at(reload_url: &str, keys: Vec<(String, String)>) {
         .into_iter()
         .map(|(key, value)| (key, serde_json::Value::String(value)))
         .collect();
-    let _ = reqwest::Client::new()
-        .post(reload_url)
+    let _ = with_local_auth(reqwest::Client::new().post(reload_url), reload_url)
         .json(&serde_json::json!({ "keys": key_map }))
         .timeout(std::time::Duration::from_secs(10))
         .send()
@@ -2926,7 +3221,7 @@ fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 async fn speech_health(api_url: String) -> Result<serde_json::Value, String> {
     let url = format!("{}/v1/speech/health", api_url);
-    let resp = reqwest::get(&url)
+    let resp = local_get(&url)
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     let body: serde_json::Value = resp
@@ -3187,9 +3482,7 @@ mod native_overlay {
         // ("\/" is valid JSON — resolves back to "/" when parsed.)
         let saved = load_conversation().replace("</", "<\\/");
         let cloud = cloud_models_json();
-        let filled = html
-            .replace("__SAVED_MESSAGES__", &saved)
-            .replace("__CLOUD_MODELS__", &cloud);
+        let filled = crate::fill_overlay_template(html, &saved, &cloud, crate::local_api_key());
         let base_str = nsstring(&format!("http://127.0.0.1:{}", api_port));
         let base_url: *mut Object = msg_send![class!(NSURL), URLWithString: base_str];
         let _: () = msg_send![wv,
@@ -3468,6 +3761,7 @@ pub fn run() {
             toggle_overlay,
             hide_overlay,
             get_overlay_conversation,
+            get_local_api_key,
         ])
         .build(tauri::generate_context!())
         .expect("error while building OpenJarvis Desktop")
@@ -3487,6 +3781,11 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use super::{
+        command_is_jarvis_serve, decide_port_conflict, fill_overlay_template, health_proof,
+        is_local_server_url_for, parse_lsof_pids, parse_pid_file, port_conflict_message,
+        proof_matches, write_key_file_at, PortConflict,
+    };
     use super::{
         boot_plan, default_local_model, discard_pending_inference_setup_at,
         format_extension_import_failure, format_missing_rust_toolchain, format_port_unavailable,
@@ -4461,5 +4760,105 @@ mod tests {
                 std::env::remove_var("APPIMAGE");
             }
         }
+    }
+
+    #[test]
+    fn local_url_validation() {
+        let ok = |u: &str| is_local_server_url_for(u, 8000);
+        assert!(ok("http://127.0.0.1:8000/health"));
+        assert!(ok("http://127.0.0.1:8000"));
+        assert!(ok("http://localhost:8000/v1/models"));
+        assert!(ok("http://[::1]:8000/x"));
+        assert!(ok("http://LOCALHOST:8000/x"));
+        assert!(!ok("http://127.0.0.1:8000@evil.com/"));
+        assert!(!ok("http://127.0.0.1:8000@evil.com:8000/"));
+        assert!(!ok("http://user@127.0.0.1:8000/"));
+        assert!(!ok("http://user:pw@127.0.0.1:8000/"));
+        assert!(!ok("http://:pw@127.0.0.1:8000/"));
+        assert!(!ok("http://127.0.0.1.evil.com:8000/"));
+        assert!(!ok("http://localhost.evil.com:8000/"));
+        assert!(!ok("http://localhost.:8000/"));
+        assert!(!ok("https://127.0.0.1:8000/"));
+        assert!(!ok("http://127.0.0.1:8001/"));
+        assert!(!ok("http://127.0.0.1/"));
+        assert!(!ok("http://127.0.0.1:80000/"));
+        assert!(!ok("http://[::2]:8000/"));
+        assert!(!ok("http://evil.com:8000/"));
+        assert!(!ok("//127.0.0.1:8000/"));
+        assert!(!ok("ftp://127.0.0.1:8000/"));
+        assert!(!ok(""));
+        assert!(is_local_server_url_for("http://127.0.0.1:9123/", 9123));
+    }
+
+    #[test]
+    fn health_proof_vector_and_compare() {
+        // python3: hmac.new(b"test-key", b"openjarvis-health-v1", hashlib.sha256).hexdigest()
+        let want = "883dd4840c6628e91ff353759e76d217210c284ebef71a51e9dd35e6cff20ff9";
+        assert_eq!(health_proof("test-key"), want);
+        assert!(proof_matches(want, Some(want)));
+        assert!(proof_matches(want, Some(&format!(" {}\n", want))));
+        assert!(!proof_matches(want, None));
+        assert!(!proof_matches(want, Some("")));
+        assert!(!proof_matches(want, Some(&want[..63])));
+        assert!(!proof_matches(want, Some(&want.to_uppercase())));
+        assert!(!proof_matches(want, Some(&health_proof("other"))));
+    }
+
+    #[test]
+    fn port_conflict_parsing_and_decision() {
+        assert_eq!(parse_pid_file("1234\n"), Some(1234));
+        assert_eq!(parse_pid_file("abc"), None);
+        assert_eq!(parse_pid_file("1"), None);
+        assert_eq!(parse_lsof_pids("12\n34\n\nx\n"), vec![12, 34]);
+        assert!(command_is_jarvis_serve("/Users/x/OpenJarvis/.venv/bin/jarvis serve --port 8000 --engine ollama"));
+        assert!(command_is_jarvis_serve("/path/.venv/bin/python3 /path/.venv/bin/jarvis serve --port 8000"));
+        assert!(!command_is_jarvis_serve("jarvis-server"));
+        assert!(!command_is_jarvis_serve("serve-jarvis"));
+        assert!(!command_is_jarvis_serve("my-jarvis serve-now"));
+        assert!(!command_is_jarvis_serve("jarvis"));
+        assert!(!command_is_jarvis_serve("serve"));
+        assert!(!command_is_jarvis_serve(""));
+        assert!(!command_is_jarvis_serve("python -m http.server 8000"));
+        assert!(!command_is_jarvis_serve("jarvis chat"));
+        let cmd = "uv run jarvis serve";
+        assert_eq!(decide_port_conflict(Some(5), Some(cmd), &[5]), PortConflict::OurOrphan(5));
+        assert_eq!(decide_port_conflict(Some(5), Some(cmd), &[6]), PortConflict::Foreign);
+        assert_eq!(decide_port_conflict(Some(5), Some("nginx"), &[5]), PortConflict::Foreign);
+        assert_eq!(decide_port_conflict(Some(5), None, &[5]), PortConflict::Foreign);
+        assert_eq!(decide_port_conflict(None, Some(cmd), &[5]), PortConflict::Foreign);
+        assert!(port_conflict_message(8000, "lsof -i :8000").contains("Another program is using the port"));
+    }
+
+    #[test]
+    fn key_file_atomic_and_private() {
+        let base = std::env::temp_dir().join(format!("oj-keytest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let path = base.join("sub").join("local-api-key");
+        write_key_file_at(&path, "fake-key-1").unwrap();
+        write_key_file_at(&path, "fake-key-2").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fake-key-2");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let m = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(m(&path), 0o600);
+            assert_eq!(m(path.parent().unwrap()), 0o700);
+        }
+        let leftovers = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+        assert_eq!(leftovers, 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn overlay_key_not_leaked_into_saved_messages() {
+        let out = fill_overlay_template(
+            "K=__LOCAL_API_KEY__ S=__SAVED_MESSAGES__ C=__CLOUD_MODELS__",
+            "[\"__LOCAL_API_KEY__\"]",
+            "[]",
+            "SECRET",
+        );
+        assert!(out.starts_with("K=SECRET "));
+        assert_eq!(out.matches("SECRET").count(), 1);
+        assert!(out.contains("__LOCAL_API_KEY__"));
     }
 }

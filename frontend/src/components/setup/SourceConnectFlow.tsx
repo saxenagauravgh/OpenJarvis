@@ -8,8 +8,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { SOURCE_CATALOG } from '../../types/connectors';
-import { connectSource, getConnector } from '../../lib/connectors-api';
-import { getBase } from '../../lib/api';
+import { beginServerOAuth, connectSource, getConnector, openExternalUrl } from '../../lib/connectors-api';
 import type { ConnectRequest, ConnectorMeta } from '../../types/connectors';
 
 // ---------------------------------------------------------------------------
@@ -153,10 +152,18 @@ function OAuthPanel({
 }) {
   const [waiting, setWaiting] = useState(false);
 
-  const startOAuth = () => {
-    // Open the server's OAuth start endpoint which redirects to the provider
-    const oauthUrl = `${getBase()}/v1/connectors/${encodeURIComponent(connectorId)}/oauth/start`;
-    window.open(oauthUrl, '_blank', 'width=600,height=700');
+  const [startError, setStartError] = useState('');
+
+  const startOAuth = async () => {
+    setStartError('');
+    // Ask the server (authenticated) for the provider's sign-in address.
+    try {
+      const url = await beginServerOAuth(connectorId);
+      await openExternalUrl(url);
+    } catch (err) {
+      setStartError(err instanceof Error ? err.message : 'Could not start sign-in. Please try again.');
+      return;
+    }
     setWaiting(true);
 
     // Poll for connection status
@@ -194,7 +201,7 @@ function OAuthPanel({
         </div>
       ) : (
         <button
-          onClick={startOAuth}
+          onClick={() => void startOAuth()}
           className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium self-start transition-all"
           style={{
             background: 'var(--color-accent)',
@@ -204,6 +211,11 @@ function OAuthPanel({
           <ExternalLink size={14} />
           Connect {displayName}
         </button>
+      )}
+      {startError && (
+        <p role="alert" className="text-xs" style={{ color: 'var(--color-error)' }}>
+          Error: {startError}
+        </p>
       )}
       <button
         onClick={onSkip}

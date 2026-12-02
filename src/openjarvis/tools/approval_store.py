@@ -283,6 +283,21 @@ class ApprovalStore:
             )
         self._conn.commit()
 
+    def decide_if_pending(self, action_id: str, status: str) -> bool:
+        """Atomically move a *pending* action to *status*.
+
+        Returns ``False`` when the action is missing or was already decided,
+        so two competing decisions can never both win.
+        """
+        now = datetime.now(timezone.utc).isoformat()
+        cur = self._conn.execute(
+            "UPDATE pending_actions SET status = ?, decision_at = ? "
+            "WHERE id = ? AND status = ?",
+            (status, now, action_id, STATUS_PENDING),
+        )
+        self._conn.commit()
+        return cur.rowcount == 1
+
     def expire_stale(self) -> int:
         """Mark past-TTL pending actions as expired. Returns count."""
         now = datetime.now(timezone.utc).isoformat()

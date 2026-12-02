@@ -241,6 +241,7 @@ class ApplyPatchTool(BaseTool):
                 "required": ["patch"],
             },
             category="filesystem",
+            requires_confirmation=True,
             required_capabilities=["file:write"],
         )
 

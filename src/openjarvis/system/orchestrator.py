@@ -131,6 +131,15 @@ class QueryOrchestrator:
 
         s = self._system
 
+        # An agent the caller chose (scheduled task, operator, channel
+        # message, API request) must not be a host-executing agent unless the
+        # operator opted in. The system's own configured agent is the
+        # operator's explicit choice and is left alone.
+        from openjarvis.agents._policy import host_agent_blocked, host_agent_message
+
+        if agent_name != s.agent_name and host_agent_blocked(agent_name):
+            return {"content": host_agent_message(agent_name), "error": True}
+
         try:
             agent_cls = AgentRegistry.get(agent_name)
         except KeyError:

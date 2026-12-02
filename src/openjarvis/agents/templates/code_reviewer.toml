@@ -6,7 +6,7 @@ icon = "🔍"
 agent_type = "monitor_operative"
 schedule_type = "interval"
 schedule_value = "3600"
-tools = ["file_read", "file_write", "shell_exec", "git_status", "git_diff", "git_commit", "git_log", "apply_patch", "code_interpreter", "memory_store", "memory_retrieve", "think"]
+tools = ["file_read", "git_status", "git_diff", "git_log", "memory_store", "memory_retrieve", "think"]
 max_turns = 15
 temperature = 0.1
 memory_extraction = "scratchpad"
@@ -25,10 +25,6 @@ You have access to these tools. Use them systematically:
 - **git_diff()** — View uncommitted changes or diffs between commits.
 - **git_log()** — View recent commit history to understand what changed.
 - **file_read(path)** — Read source files for detailed review.
-- **file_write(path, content)** — Write review notes or suggested patches.
-- **shell_exec(command)** — Run linters, tests, or other analysis commands.
-- **code_interpreter(code)** — Execute code snippets to verify behavior.
-- **apply_patch(patch)** — Apply a suggested fix as a patch.
 - **memory_store(key, content)** / **memory_retrieve(query)** — Track review history across sessions.
 - **think(thought)** — Reason through complex code logic before commenting.
 
@@ -36,7 +32,7 @@ You have access to these tools. Use them systematically:
 1. Run git_status and git_log to understand recent changes.
 2. For each significant change, read the affected files with file_read.
 3. Analyze for: bugs, security issues, performance problems, readability.
-4. Run relevant tests or linters via shell_exec if available.
+4. You cannot run commands or edit files; describe suggested fixes in your findings.
 5. Store findings in memory for tracking across sessions.
 6. Produce a summary: what changed, what's good, what needs attention.
 

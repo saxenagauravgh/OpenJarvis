@@ -6,7 +6,7 @@ import type {
   TokenUsage,
   WebSource,
 } from '../types';
-import { getBase, authHeaders } from './api';
+import { getBase, authHeaders, isLocalAuthFailure, LOCAL_LOCKED_MESSAGE, reportLocalServerLocked } from './api';
 import { safeSources, TEAM_MEMBERS, type WebSearchMode } from './chat/web';
 import { timeZoneHeaders } from './timezone';
 
@@ -85,6 +85,8 @@ export interface TutorChatRequest {
   webSearch: WebSearchMode;
   /** Have the expert team work on the reply. */
   team: boolean;
+  /** Which assistant answers; the server's active one when left out. */
+  assistant?: string;
 }
 
 export type TutorEvent =
@@ -116,6 +118,10 @@ const CUT_OFF_ERROR: TutorError = {
 };
 
 async function errorFromResponse(response: Response): Promise<TutorError> {
+  if (isLocalAuthFailure(response.status)) {
+    reportLocalServerLocked();
+    return { type: 'error', code: 'locked', message: LOCAL_LOCKED_MESSAGE, retryable: false };
+  }
   let detail: unknown;
   try {
     detail = ((await response.json()) as { detail?: unknown })?.detail;

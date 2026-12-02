@@ -2819,11 +2819,14 @@ name = "openjarvis-desktop"
 version = "1.0.1"
 dependencies = [
  "dispatch",
+ "getrandom 0.4.3",
+ "hmac",
  "keyring",
  "objc",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",

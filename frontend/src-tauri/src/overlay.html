@@ -186,7 +186,9 @@ try{
   if(cd&&cd!=='__CLOUD_PLACEHOLDER__') cloudModels=JSON.parse(cd);
 }catch{}
 
-fetch('/v1/models').then(r=>r.json()).then(d=>{
+const LOCAL_KEY='__LOCAL_API_KEY__';
+const AUTH={Authorization:'Bearer '+LOCAL_KEY};
+fetch('/v1/models',{headers:AUTH}).then(r=>r.json()).then(d=>{
   const local=(Array.isArray(d)?d:(d.data||d.models||[])).map(m=>m.id||m.name).filter(Boolean);
   while(modelSelect.firstChild) modelSelect.removeChild(modelSelect.firstChild);
   if(local.length){
@@ -363,7 +365,7 @@ async function send(){
   };
   try{
     const r=await fetch('/v1/chat/completions',{
-      method:'POST',headers:{'Content-Type':'application/json'},
+      method:'POST',headers:{'Content-Type':'application/json',...AUTH},
       body:JSON.stringify({model,messages,stream:true}),
       signal:abort.signal
     });

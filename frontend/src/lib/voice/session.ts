@@ -74,7 +74,7 @@ const workletUrl = (name: string) =>
  * browser only lets audio start during a user gesture.
  */
 export function startLiveSession(
-  options: { history: LiveHistoryTurn[]; adultConfirmed: boolean; webSearch: 'auto' | 'off' },
+  options: { history: LiveHistoryTurn[]; adultConfirmed: boolean; webSearch: 'auto' | 'off'; assistant?: string; detail?: 'full' | 'step' },
   callbacks: LiveSessionCallbacks,
 ): LiveSession {
   let ended = false;
@@ -236,7 +236,7 @@ export function startLiveSession(
     socket = ws;
     ws.binaryType = 'arraybuffer';
     ws.onopen = () =>
-      ws.send(startMessage(options.history, options.adultConfirmed, options.webSearch));
+      ws.send(startMessage(options.history, options.adultConfirmed, options.webSearch, options.assistant, options.detail));
     ws.onmessage = (event) => {
       if (typeof event.data !== 'string') {
         onAudio(event.data as ArrayBuffer);

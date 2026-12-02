@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import sys
@@ -777,6 +778,13 @@ def serve(
             logger.debug("ChannelBridge init skipped: %s", exc)
 
     cors_origins = _resolve_server_cors_origins(config.server.cors_origins)
+    # A non-loopback bind (which already requires an API key) is reached by
+    # name or IP from other machines, so the loopback-only Host allowlist
+    # would reject every request.
+    try:
+        _bind_is_loop = ipaddress.ip_address(bind_host).is_loopback
+    except ValueError:
+        _bind_is_loop = bind_host in ("localhost", "")
     app = create_app(
         engine,
         model_name,
@@ -800,6 +808,7 @@ def serve(
         api_key=api_key,
         webhook_config=webhook_config,
         cors_origins=cors_origins,
+        allowed_hosts=None if _bind_is_loop else ["*"],
     )
 
     console.print(

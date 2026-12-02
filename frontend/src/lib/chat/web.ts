@@ -25,15 +25,16 @@ export const tutorChoices = (settings: WebSettings, spoken = false): TutorChoice
 export const requestOptions = (
   choices: TutorChoices,
   settings: WebSettings,
+  caps: { webPills: boolean; expertTeam: boolean } = { webPills: true, expertTeam: true },
 ): { webSearch: WebSearchMode; team: boolean } => ({
   webSearch: !settings.webSearchEnabled
     ? 'off'
-    : choices.deep
+    : caps.webPills && choices.deep
       ? 'deep'
-      : choices.web
+      : caps.webPills && choices.web
         ? 'always'
         : 'auto',
-  team: choices.team,
+  team: caps.expertTeam && choices.team,
 });
 
 export const liveWebSearch = (settings: WebSettings): 'auto' | 'off' =>

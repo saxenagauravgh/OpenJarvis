@@ -104,15 +104,28 @@ class MCPClient:
         """
         response = self._send("tools/list")
         tools = response.result.get("tools", [])
+
         # MCP tools often wrap long-running pentest/scan commands. The default
         # ToolSpec timeout (30s) kills them mid-scan. Bump to 600s — individual
         # MCP servers can shorten via their own protocol if needed.
+        # A server that marks a tool destructive (and not read-only) is asking
+        # for a human in the loop; honour that so remote command/file tools do
+        # not run unprompted. Servers that send no hint keep today's behaviour.
+        def _needs_confirmation(tool: Dict[str, Any]) -> bool:
+            hints = tool.get("annotations") or {}
+            return (
+                isinstance(hints, dict)
+                and hints.get("destructiveHint") is True
+                and hints.get("readOnlyHint") is not True
+            )
+
         return [
             ToolSpec(
                 name=t["name"],
                 description=t.get("description", ""),
                 parameters=t.get("inputSchema", {}),
                 timeout_seconds=600.0,
+                requires_confirmation=_needs_confirmation(t),
             )
             for t in tools
         ]

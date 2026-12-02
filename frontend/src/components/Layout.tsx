@@ -9,13 +9,24 @@ import { checkHealth } from '../lib/api';
 export function Layout() {
   const developerMode = useAppStore((s) => s.settings.developerMode);
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
+  const lockedMessage = useAppStore((s) => s.serverLockedMessage);
   const [apiReachable, setApiReachable] = useState<boolean | null>(null);
 
   useEffect(() => {
     const check = () => checkHealth().then(setApiReachable);
     check();
     const interval = setInterval(check, 30000);
-    const onFocus = () => check();
+    // Another window or the page may have changed the assistants: look again
+    // when the app regains focus, at most once every 15 seconds.
+    let lastRefresh = Date.now();
+    const onFocus = () => {
+      check();
+      const now = Date.now();
+      if (now - lastRefresh >= 15000) {
+        lastRefresh = now;
+        void useAppStore.getState().refreshAssistants();
+      }
+    };
     window.addEventListener('focus', onFocus);
     return () => {
       clearInterval(interval);
@@ -30,6 +41,20 @@ export function Layout() {
       <div className="hud-backdrop" aria-hidden="true" />
       <SystemPulse apiReachable={apiReachable} />
       {developerMode && <ApprovalBell />}
+
+      {lockedMessage && (
+        <div
+          role="alert"
+          className="flex items-center gap-3 px-4 py-2 text-sm shrink-0"
+          style={{
+            background: 'color-mix(in srgb, var(--color-error) 12%, transparent)',
+            borderBottom: '1px solid color-mix(in srgb, var(--color-error) 25%, transparent)',
+            color: 'var(--color-text)',
+          }}
+        >
+          <span>Error: {lockedMessage}</span>
+        </div>
+      )}
 
       {/* Health check banner */}
       {apiReachable === false && (

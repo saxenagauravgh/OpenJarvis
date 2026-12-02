@@ -2,7 +2,8 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { Send, Square, Paperclip, Search, AudioLines } from 'lucide-react';
 import { WebPills } from './WebPills';
 import { toast } from 'sonner';
-import { useAppStore, generateId } from '../../lib/store';
+import { useAppStore, generateId, selectActiveAssistant } from '../../lib/store';
+import { assistantName } from '../../lib/assistants';
 import { streamResearch } from '../../lib/sse';
 import { abortTutorStream, sendTutorMessage } from '../../lib/chat/sendTutorMessage';
 import { isSpeakableReply } from '../../lib/chat/history';
@@ -114,6 +115,7 @@ export function InputArea() {
 
   const activeId = useAppStore((s) => s.activeId);
   const selectedModel = useAppStore((s) => s.selectedModel);
+  const activeAssistant = useAppStore(selectActiveAssistant);
   const streamState = useAppStore((s) => s.streamState);
   const messages = useAppStore((s) => s.messages);
   const speechEnabled = useAppStore((s) => s.settings.speechEnabled);
@@ -896,7 +898,7 @@ export function InputArea() {
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          placeholder={selectedModel ? 'Message OpenJarvis...' : 'Pick a model first (⌘K)...'}
+          placeholder={selectedModel ? `Message ${assistantName(activeAssistant)}...` : 'Pick a model first (⌘K)...'}
           rows={1}
           className="flex-1 bg-transparent outline-none resize-none text-sm leading-relaxed"
           style={{ color: 'var(--color-text)', maxHeight: '200px' }}

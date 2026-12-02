@@ -99,7 +99,18 @@ export const startMessage = (
   history: LiveHistoryTurn[],
   adultConfirmed: boolean,
   webSearch: 'auto' | 'off',
-) => JSON.stringify({ type: 'start', v: 1, adultConfirmed, history, webSearch });
+  assistant?: string,
+  detail?: 'full' | 'step',
+) =>
+  JSON.stringify({
+    type: 'start',
+    v: 1,
+    adultConfirmed,
+    history,
+    webSearch,
+    ...(assistant ? { assistant } : {}),
+    ...(detail ? { detail } : {}),
+  });
 
 export const textMessage = (value: string) => JSON.stringify({ type: 'text', text: value });
 

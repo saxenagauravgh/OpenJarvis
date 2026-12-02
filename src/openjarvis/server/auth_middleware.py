@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import re
 import secrets
 
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -12,6 +13,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
+
+# The OAuth consent flow ends in a plain browser redirect that cannot carry a
+# Bearer header. The route validates a one-time ``state`` instead.
+_OAUTH_CALLBACK_RE = re.compile(r"^/v1/connectors/[A-Za-z0-9_-]+/oauth/callback$")
 
 _WS_AUTH_PROTOCOL = "openjarvis.auth.v1"
 _WS_KEY_PROTOCOL_PREFIX = "openjarvis.key.b64url."
@@ -46,7 +51,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # preflight is identified by both headers required by the CORS protocol.
         if self._is_cors_preflight(request):
             return await call_next(request)
-        if self._api_key and self._requires_auth(request.url.path):
+        if self._api_key and self._requires_auth(request.url.path, request.method):
             auth = request.headers.get("Authorization", "")
             if not auth:
                 return JSONResponse(
@@ -71,7 +76,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         )
 
     @staticmethod
-    def _requires_auth(path: str) -> bool:
+    def _requires_auth(path: str, method: str = "") -> bool:
         """Protect API routes, metrics and API docs; leave the UI/health open.
 
         ``/metrics`` exposes request/token counters that should not be readable
@@ -84,7 +89,12 @@ class AuthMiddleware(BaseHTTPMiddleware):
         payload shape — useful reconnaissance for probing the authenticated
         endpoints. This only applies when an API key is configured at all, so
         keyless local use is unchanged.
+
+        The only exemption under ``/v1`` is ``GET`` of an exact connector
+        ``/oauth/callback`` path (state-checked by the route itself).
         """
+        if method.upper() == "GET" and _OAUTH_CALLBACK_RE.match(path):
+            return False
         return (
             path.startswith("/v1/")
             or path.startswith("/api/")
