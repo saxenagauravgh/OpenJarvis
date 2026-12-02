@@ -73,6 +73,19 @@ const file = {
 };
 
 describe('sendTutorMessage', () => {
+  it('keeps the trace id on the finished reply, and none when absent', async () => {
+    replies.push(
+      sse(delta('ok'), frame('done', { finish_reason: 'stop', traceId: 'tr-1' })),
+      sse(delta('ok')  + frame('done', { finish_reason: 'stop', traceId: null })),
+    );
+    const { send, messages } = await load();
+    await send('one');
+    expect(messages()[1].traceId).toBe('tr-1');
+    expect(messages()[1].rating).toBeUndefined();
+    await send('two');
+    expect(messages()[3].traceId).toBeUndefined();
+  });
+
   it('streams a reply and records how it was answered', async () => {
     replies.push(
       sse(

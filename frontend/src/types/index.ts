@@ -193,6 +193,10 @@ export interface ChatMessage {
   /** A settings change proposed with this reply. */
   action?: SettingAction;
   finishReason?: FinishReason;
+  /** The server's record of this reply; what a thumbs rating refers to. */
+  traceId?: string;
+  /** The reader's thumbs rating of this reply; never sent back as history. */
+  rating?: 'up' | 'down';
   /** The user stopped generation. */
   stopped?: boolean;
   /** Said or typed in a live voice session; never read aloud again by the app. */

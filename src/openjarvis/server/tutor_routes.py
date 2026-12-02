@@ -391,14 +391,18 @@ def _record(
     first_token_at: float,
     agent: str = "tutor",
     remember: bool = True,
-) -> None:
-    """Best-effort trace, telemetry and memory; never affects the reply."""
+) -> Optional[str]:
+    """Best-effort trace, telemetry and memory; never affects the reply.
+
+    Returns the saved trace's id, or ``None`` when no trace was stored.
+    """
+    trace_id: Optional[str] = None
     ended_at = time.time()
     engine = "cloud" if candidate.provider == "gemini" else "ollama"
     try:
         from openjarvis.traces.collector import record_response_trace
 
-        record_response_trace(
+        trace = record_response_trace(
             getattr(state, "trace_store", None),
             query=query,
             result=answer,
@@ -408,6 +412,7 @@ def _record(
             started_at=started_at,
             ended_at=ended_at,
         )
+        trace_id = getattr(trace, "trace_id", None) or None
     except Exception:  # noqa: BLE001
         logger.debug("Tutor trace failed", exc_info=True)
 
@@ -446,15 +451,15 @@ def _record(
         except Exception:  # noqa: BLE001
             logger.debug("Tutor telemetry failed", exc_info=True)
 
-    if not remember:
-        return
-    _record_completed_exchange(
-        getattr(state, "memory_service", None),
-        query,
-        answer,
-        bus=bus,
-        source="server.tutor",
-    )
+    if remember:
+        _record_completed_exchange(
+            getattr(state, "memory_service", None),
+            query,
+            answer,
+            bus=bus,
+            source="server.tutor",
+        )
+    return trace_id
 
 
 async def _read_links(urls: list[str]) -> tuple[list[str], str, bool]:
@@ -756,9 +761,10 @@ async def _tutor_events(
                 )
             )
             return
+        trace_id: Optional[str] = None
         if answer:
             try:
-                await asyncio.to_thread(
+                trace_id = await asyncio.to_thread(
                     _record,
                     state,
                     candidate=candidate,
@@ -772,7 +778,10 @@ async def _tutor_events(
                 )
             except Exception:  # noqa: BLE001 — bookkeeping never breaks a reply
                 logger.debug("Tutor bookkeeping failed", exc_info=True)
-        yield _sse("done", {"finish_reason": finish_reason, "usage": usage})
+        yield _sse(
+            "done",
+            {"finish_reason": finish_reason, "usage": usage, "traceId": trace_id},
+        )
         return
 
 

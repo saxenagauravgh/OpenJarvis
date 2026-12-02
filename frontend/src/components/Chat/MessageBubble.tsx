@@ -16,6 +16,7 @@ import { ResearchTimeline } from './ResearchTimeline';
 import { rehypeCitations } from '../../lib/rehype-citations';
 import { XRayFooter } from './XRayFooter';
 import { SpeakMessageButton } from './SpeakMessageButton';
+import { FeedbackButtons } from './FeedbackButtons';
 import { MessageError, MessageNotices, MessageOutcome } from './MessageStatus';
 import { SettingActionCard } from './SettingActionCard';
 import { SearchStatus, SourceList, TeamStatus } from './WebProgress';
@@ -319,6 +320,7 @@ export function MessageBubble({ message, isLive = false, onRetry, onContinue }: 
         <div className="flex items-center gap-2 mt-1.5">
           <CopyMessageButton content={cleanContent} />
           {!isLive && <SavePdfButton messageId={message.id} />}
+          {!isLive && <FeedbackButtons message={message} />}
           {!isLive && (
             <SpeakMessageButton messageId={message.id} content={cleanContent} />
           )}

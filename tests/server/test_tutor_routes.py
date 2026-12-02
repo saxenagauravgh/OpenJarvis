@@ -248,6 +248,7 @@ def test_streams_meta_deltas_and_done(client, gemini, ollama, app):
                     "completion_tokens": 7,
                     "total_tokens": 18,
                 },
+                "traceId": app.state.trace_store.list_traces()[0].trace_id,
             },
         ),
     ]

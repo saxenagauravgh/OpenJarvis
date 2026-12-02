@@ -186,6 +186,7 @@ async function streamReply(
   let content = '';
   let usage: TokenUsage | undefined;
   let finishReason: FinishReason | undefined;
+  let traceId: string | undefined;
   let error: MessageError | undefined;
   let answeredBy = model;
   let provider: string | undefined;
@@ -254,6 +255,7 @@ async function streamReply(
       } else if (event.type === 'done') {
         finishReason = event.finishReason;
         usage = event.usage;
+        traceId = event.traceId;
       } else {
         error = { code: event.code, message: event.message, retryable: event.retryable };
       }
@@ -283,6 +285,7 @@ async function streamReply(
     content,
     usage,
     finishReason,
+    traceId,
     error,
     stopped: stopped || undefined,
     notices: notices.length ? notices : undefined,

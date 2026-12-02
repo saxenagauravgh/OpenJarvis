@@ -98,7 +98,7 @@ export type TutorEvent =
   | ({ type: 'team' } & TeamProgress)
   /** A settings change the tutor proposes; the user decides. */
   | { type: 'action'; setting: string; value: string }
-  | { type: 'done'; finishReason: FinishReason; usage?: TokenUsage }
+  | { type: 'done'; finishReason: FinishReason; usage?: TokenUsage; traceId?: string }
   | { type: 'error'; code: string; message: string; retryable: boolean };
 
 type TutorError = Extract<TutorEvent, { type: 'error' }>;
@@ -186,6 +186,7 @@ function parseTutorEvent({ event, data }: SSEEvent): TutorEvent | undefined {
             ? payload.finish_reason
             : 'stop',
         usage: payload.usage ?? undefined,
+        traceId: typeof payload.traceId === 'string' && payload.traceId ? payload.traceId : undefined,
       };
     case 'error':
       return {
