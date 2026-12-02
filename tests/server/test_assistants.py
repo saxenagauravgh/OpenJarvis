@@ -601,3 +601,8 @@ def test_voice_unknown_assistant_is_a_clean_error(client):
         first = json.loads(ws.receive()["text"])
     assert first["type"] == "error" and first["code"] == "unknown_assistant"
     assert not live.configs
+
+
+def test_preamble_says_the_assistant_cannot_read_files():
+    assert "cannot see the user's files" in assistants.SAFETY_PREAMBLE
+    assert "Never pretend to have read it" in assistants.SAFETY_PREAMBLE
