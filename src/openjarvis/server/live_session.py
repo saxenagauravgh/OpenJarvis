@@ -74,6 +74,32 @@ read_study_material straight away, then answer from what it returns.
 - Use only English, Hindi or Hinglish, following the learner.
 - If you could not hear or understand something, ask; do not guess."""
 
+ALL_LANGUAGES = ("en", "hi", "hinglish")
+_LANGUAGE_NAMES = {"en": "English", "hi": "Hindi", "hinglish": "Hinglish"}
+
+_NEUTRAL_VOICE_RULES = """\
+## Voice conversation
+You are speaking aloud with the user. These rules override any earlier \
+formatting instructions.
+- Speak briefly and naturally, one point at a time, then pause for the user.
+- Say mathematics in words. Never read LaTeX, symbols or markup aloud.
+- Put equations, lists and anything long on the board with show_on_board \
+(Markdown, LaTeX allowed there), then still speak: explain what is on the board.
+- Use only {languages}, following the user.
+- If you could not hear or understand something, ask; do not guess."""
+
+
+def voice_rules(tutor: bool = True, languages: Sequence[str] = ALL_LANGUAGES) -> str:
+    """The spoken-conversation rules; the tutor's are fixed, others are neutral."""
+    if tutor:
+        return _VOICE_RULES
+    names = [_LANGUAGE_NAMES[x] for x in languages if x in _LANGUAGE_NAMES] or [
+        "English"
+    ]
+    joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + f" or {names[-1]}"
+    return _NEUTRAL_VOICE_RULES.format(languages=joined)
+
+
 _RECAP_HEADER = (
     "## The conversation so far\n"
     "Background only: continue from here without repeating it or greeting "
@@ -94,7 +120,7 @@ class Turn:
 # ---------------------------------------------------------------------------
 
 
-def recap(history: Sequence[Turn]) -> str:
+def recap(history: Sequence[Turn], tutor: bool = True) -> str:
     """The most recent turns, oldest first, within ``MAX_RECAP_CHARS``."""
     lines: list[str] = []
     used = 0
@@ -104,7 +130,10 @@ def recap(history: Sequence[Turn]) -> str:
             continue
         if len(text) > MAX_RECAP_ITEM_CHARS:
             text = text[:MAX_RECAP_ITEM_CHARS] + " ..."
-        speaker = "Learner" if turn.role == "user" else "Tutor"
+        if tutor:
+            speaker = "Learner" if turn.role == "user" else "Tutor"
+        else:
+            speaker = "User" if turn.role == "user" else "Assistant"
         line = f"{speaker}: {text}"
         if used + len(line) > MAX_RECAP_CHARS:
             break
@@ -133,22 +162,35 @@ def _study_material(request: str) -> str:
         return ""
 
 
-def system_instruction(persona: str, history: Sequence[Turn]) -> str:
-    """Persona, teaching method, uploaded files, recap and the voice rules."""
-    earlier = recap(history)
+def system_instruction(
+    persona: str,
+    history: Sequence[Turn],
+    *,
+    tutor: bool = True,
+    languages: Sequence[str] = ALL_LANGUAGES,
+) -> str:
+    """Persona, teaching method, uploaded files, recap and the voice rules.
+
+    The teaching method and uploaded files are for the tutor only.
+    """
+    earlier = recap(history, tutor)
     parts = [
         persona,
-        _core_method(),
+        _core_method() if tutor else "",
         tutor_knowledge.PRESENTATION_GUIDE,
-        _study_material(""),
+        _study_material("") if tutor else "",
         f"{_RECAP_HEADER}\n{earlier}" if earlier else "",
-        _VOICE_RULES,
+        voice_rules(tutor, languages),
     ]
     return "\n\n".join(part for part in parts if part)
 
 
 def live_config(
-    instruction: str, handle: Optional[str], *, web_search: bool = True
+    instruction: str,
+    handle: Optional[str],
+    *,
+    web_search: bool = True,
+    tutor: bool = True,
 ) -> Any:
     """A fresh ``LiveConnectConfig`` (the SDK modifies the one it is given)."""
     from google.genai import types
@@ -158,6 +200,9 @@ def live_config(
         description=(
             "Show equations and worked steps on the learner's board. Use it for "
             "every equation and worked step, and keep speaking as well."
+            if tutor
+            else "Show equations, lists and long text on the user's board, and "
+            "keep speaking as well."
         ),
         behavior=types.Behavior.NON_BLOCKING,
         parameters=types.Schema(
@@ -172,10 +217,13 @@ def live_config(
     settings = types.FunctionDeclaration(
         **tutor_settings.declaration(), behavior=types.Behavior.NON_BLOCKING
     )
-    study = types.FunctionDeclaration(
-        **tutor_knowledge.study_tool(), behavior=types.Behavior.NON_BLOCKING
-    )
-    declarations = [board, settings, study]
+    declarations = [board, settings]
+    if tutor:
+        declarations.append(
+            types.FunctionDeclaration(
+                **tutor_knowledge.study_tool(), behavior=types.Behavior.NON_BLOCKING
+            )
+        )
     if web_search:
         declarations.append(
             types.FunctionDeclaration(
@@ -293,8 +341,12 @@ class LiveBridge:
         persona: str = "",
         history: Sequence[Turn] = (),
         web_search: bool = True,
+        tutor: bool = True,
+        languages: Sequence[str] = ALL_LANGUAGES,
     ) -> None:
         self._client = client
+        self._tutor = tutor
+        self._languages = tuple(languages)
         self._connect = connect
         self._persona = persona
         self._web_search = web_search
@@ -545,12 +597,20 @@ class LiveBridge:
         while True:
             resuming = self._handle is not None
             if not resuming:
-                self._instruction = system_instruction(self._persona, self._history)
+                self._instruction = system_instruction(
+                    self._persona,
+                    self._history,
+                    tutor=self._tutor,
+                    languages=self._languages,
+                )
             context = None
             try:
                 context = self._connect(
                     live_config(
-                        self._instruction, self._handle, web_search=self._web_search
+                        self._instruction,
+                        self._handle,
+                        web_search=self._web_search,
+                        tutor=self._tutor,
                     )
                 )
                 session = await asyncio.wait_for(
@@ -768,7 +828,8 @@ class LiveBridge:
         args = call.args or {}
         searching = call.name == tutor_search.TOOL_NAME and self._web_search
         # Both look something up and speak about it afterwards.
-        if searching or call.name == tutor_knowledge.STUDY_TOOL_NAME:
+        studying = call.name == tutor_knowledge.STUDY_TOOL_NAME and self._tutor
+        if searching or studying:
             self._start_search(session, call, args)
             return
         if call.name == BOARD_TOOL_NAME:

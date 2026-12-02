@@ -81,6 +81,7 @@ describe('client messages', () => {
       history: [{ role: 'user', text: 'Hi' }],
       webSearch: 'off',
     });
+    expect(JSON.parse(startMessage([], true, 'auto', 'cook')).assistant).toBe('cook');
     expect(JSON.parse(textMessage('Why?'))).toEqual({ type: 'text', text: 'Why?' });
     expect(JSON.parse(stopMessage())).toEqual({ type: 'stop' });
   });

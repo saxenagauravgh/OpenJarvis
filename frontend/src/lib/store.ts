@@ -1,5 +1,7 @@
 import { create } from 'zustand';
+import { listAssistants, activateAssistant as activateAssistantApi, DEFAULT_ASSISTANT_ID } from './assistants';
 import type {
+  AssistantSummary,
   Conversation,
   ChatMessage,
   LiveEnergyMetrics,
@@ -218,6 +220,13 @@ interface AppState {
   // 18+ confirmation
   adultConfirmed: boolean;
 
+  // Assistants: the server owns the list and which one is active
+  assistants: AssistantSummary[];
+  activeAssistantId: string;
+  setAssistants: (items: AssistantSummary[], active?: string) => void;
+  refreshAssistants: () => Promise<void>;
+  activateAssistant: (id: string) => Promise<void>;
+
   // Actions: conversations
   loadConversations: () => void;
   importOverlayConversation: () => Promise<void>;
@@ -376,6 +385,26 @@ export const useAppStore = create<AppState>((set, get) => {
     systemPanelOpen: true,
 
     adultConfirmed: loadAdultConfirmation(),
+
+    assistants: [],
+    activeAssistantId: DEFAULT_ASSISTANT_ID,
+    setAssistants: (items, active) =>
+      set((state) => ({
+        assistants: items,
+        activeAssistantId: active ?? state.activeAssistantId,
+      })),
+    refreshAssistants: async () => {
+      try {
+        const { items, active } = await listAssistants();
+        set({ assistants: items, activeAssistantId: active });
+      } catch {
+        /* keep what we had; the built-in tutor keeps working */
+      }
+    },
+    activateAssistant: async (id) => {
+      const { active } = await activateAssistantApi(id);
+      set({ activeAssistantId: active });
+    },
 
     // ── Conversations ───────────────────────────────────────────────
 
@@ -695,5 +724,11 @@ export const useAppStore = create<AppState>((set, get) => {
     },
   };
 });
+
+/** The active assistant's summary, or null until the list has loaded. */
+export const selectActiveAssistant = (s: {
+  assistants: AssistantSummary[];
+  activeAssistantId: string;
+}): AssistantSummary | null => s.assistants.find((a) => a.id === s.activeAssistantId) ?? null;
 
 export { generateId };

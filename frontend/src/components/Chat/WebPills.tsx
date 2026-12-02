@@ -1,6 +1,7 @@
 /** The composer's "Web" and "Expert team" switches. */
 import { Globe, Telescope, Users, type LucideIcon } from 'lucide-react';
-import { useAppStore } from '../../lib/store';
+import { selectActiveAssistant, useAppStore } from '../../lib/store';
+import { capabilities } from '../../lib/assistants';
 
 function Pill({
   label,
@@ -43,11 +44,14 @@ export function WebPills() {
   const expertTeam = useAppStore((s) => s.settings.expertTeam);
   const webDeep = useAppStore((s) => s.settings.webDeep);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  const caps = capabilities(useAppStore(selectActiveAssistant));
   const web = enabled && webAlways;
   const deep = enabled && webDeep;
 
   return (
     <>
+      {caps.webPills && (
+        <>
       <Pill
         label="Web"
         icon={Globe}
@@ -70,6 +74,9 @@ export function WebPills() {
         title={`Deep search${deep ? ': on' : ''}. Searches for your question and reads the top pages before answering. Slower.`}
         onClick={() => updateSettings({ webDeep: !webDeep })}
       />
+        </>
+      )}
+      {caps.expertTeam && (
       <Pill
         label="Expert team"
         icon={Users}
@@ -77,6 +84,7 @@ export function WebPills() {
         title={`Expert team${expertTeam ? ': on' : ''}. Several experts work on the answer. It is slower and uses several times more Gemini quota.`}
         onClick={() => updateSettings({ expertTeam: !expertTeam })}
       />
+      )}
     </>
   );
 }

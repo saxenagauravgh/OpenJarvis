@@ -35,6 +35,37 @@ _MEMORY_BACKEND_LOCK_SETUP = threading.Lock()
 _MCP_LOCK_SETUP = threading.Lock()
 
 
+def _refuse_confirmation(_prompt: str) -> bool:
+    """Refuse-by-default confirmation for managed-agent tool calls.
+
+    No human is present to answer inside these flows, so a tool that asks for
+    confirmation is denied. The prompt (which carries tool arguments) is not
+    logged.
+    """
+    logger.warning("Managed agent tool needing confirmation was refused")
+    return False
+
+
+def _reject_host_agent(agent_type: Optional[str]) -> None:
+    from openjarvis.agents._policy import host_agent_blocked, host_agent_message
+
+    if agent_type and host_agent_blocked(agent_type):
+        raise HTTPException(status_code=400, detail=host_agent_message(agent_type))
+
+
+def _template_agent_type(manager: Any, template_id: str, overrides: Any) -> str:
+    cfg = overrides or {}
+    if isinstance(cfg, dict) and cfg.get("agent_type"):
+        return str(cfg["agent_type"])
+    try:
+        for t in manager.list_templates():
+            if t.get("id") == template_id:
+                return str(t.get("agent_type", "monitor_operative"))
+    except Exception:
+        pass
+    return "monitor_operative"
+
+
 def _get_runtime_event_bus(runtime: Any = None) -> Any:
     """Return the server-owned event bus, falling back outside app runtimes."""
 
@@ -1039,7 +1070,7 @@ async def _stream_managed_agent(
                     max_turns=int(config.get("max_turns", 8)),
                     temperature=float(config.get("temperature", 0.3)),
                     interactive=True,
-                    confirm_callback=lambda _prompt: True,
+                    confirm_callback=_refuse_confirmation,
                 )
                 if resolved_toolkit.mcp_clients:
                     dr_agent._mcp_clients = resolved_toolkit.mcp_clients
@@ -1328,7 +1359,7 @@ async def _stream_managed_agent(
         tools=resolved_toolkit.instances,
         bus=bus,
         interactive=True,
-        confirm_callback=lambda _prompt: True,
+        confirm_callback=_refuse_confirmation,
         capability_policy=getattr(app_state, "capability_policy", None),
         rate_limiter=getattr(app_state, "rate_limiter", None),
         agent_id=agent_id,
@@ -1660,6 +1691,12 @@ def create_agent_manager_router(
     @agents_router.post("")
     async def create_agent(req: CreateAgentRequest, request: Request):
         if req.template_id:
+            _reject_host_agent(
+                _template_agent_type(manager, req.template_id, req.config)
+            )
+        else:
+            _reject_host_agent(req.agent_type)
+        if req.template_id:
             agent = manager.create_from_template(
                 req.template_id, req.name, overrides=req.config
             )
@@ -1687,6 +1724,7 @@ def create_agent_manager_router(
     async def update_agent(agent_id: str, req: UpdateAgentRequest):
         if not manager.get_agent(agent_id):
             raise HTTPException(status_code=404, detail="Agent not found")
+        _reject_host_agent(req.agent_type)
         kwargs: Dict[str, Any] = {}
         if req.name is not None:
             kwargs["name"] = req.name
@@ -1724,6 +1762,7 @@ def create_agent_manager_router(
             raise HTTPException(status_code=404, detail="Agent not found")
         if agent["status"] == "archived":
             raise HTTPException(status_code=400, detail="Agent is archived")
+        _reject_host_agent(agent.get("agent_type"))
 
         # Auto-recover from error/needs_attention state
         if agent["status"] in ("error", "needs_attention"):
@@ -1899,7 +1938,7 @@ def create_agent_manager_router(
                                     ),
                                     agent_id=agent_id,
                                     interactive=True,
-                                    confirm_callback=lambda _prompt: True,
+                                    confirm_callback=_refuse_confirmation,
                                 )
 
                                 def handler(text: str) -> str:
@@ -1982,7 +2021,7 @@ def create_agent_manager_router(
                                     ),
                                     agent_id=agent_id,
                                     interactive=True,
-                                    confirm_callback=lambda _prompt: True,
+                                    confirm_callback=_refuse_confirmation,
                                 )
                         bus = getattr(request.app.state, "bus", None)
                         if bus is None:
@@ -2090,6 +2129,7 @@ def create_agent_manager_router(
         agent_record = manager.get_agent(agent_id)
         if not agent_record:
             raise HTTPException(status_code=404, detail="Agent not found")
+        _reject_host_agent(agent_record.get("agent_type"))
 
         # Auto-recover error-state agents on immediate messages
         if req.mode == "immediate" and agent_record["status"] in (
@@ -2333,6 +2373,7 @@ def create_agent_manager_router(
 
     @templates_router.post("/{template_id}/instantiate")
     async def instantiate_template(template_id: str, req: CreateAgentRequest):
+        _reject_host_agent(_template_agent_type(manager, template_id, req.config))
         return manager.create_from_template(template_id, req.name, overrides=req.config)
 
     # ── Global agent endpoints ───────────────────────────────

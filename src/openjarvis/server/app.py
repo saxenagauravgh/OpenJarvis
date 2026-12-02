@@ -20,6 +20,7 @@ from openjarvis.server.analytics_routes import (
     router as analytics_router,
 )
 from openjarvis.server.api_routes import include_all_routes
+from openjarvis.server.assistant_routes import router as assistant_router
 from openjarvis.server.comparison import comparison_router
 from openjarvis.server.connectors_router import create_connectors_router
 from openjarvis.server.dashboard import dashboard_router
@@ -468,6 +469,7 @@ def create_app(
 
     app.include_router(router)
     app.include_router(tutor_router)
+    app.include_router(assistant_router)
     app.include_router(voice_router)
     app.include_router(dashboard_router)
     app.include_router(comparison_router)
@@ -516,6 +518,19 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Host-header allowlist (DNS-rebinding defence). Added last so it is the
+    # outermost middleware and rejects foreign Hosts before anything else runs.
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+    # "[" is what Starlette extracts from "[::1]:port" (it splits on ":").
+    _allowed_hosts = ["127.0.0.1", "localhost", "[::1]", "[", "testserver"]
+    _allowed_hosts += [
+        h.strip()
+        for h in os.environ.get("OPENJARVIS_ALLOWED_HOSTS", "").split(",")
+        if h.strip()
+    ]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=_allowed_hosts)
 
     # Mount webhook routes (always — SendBlue may be configured dynamically)
     if webhook_config:

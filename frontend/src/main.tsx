@@ -6,6 +6,7 @@ import { BrowserRouter } from 'react-router';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App';
 import { initApiBase } from './lib/api';
+import { initLocalApiKey } from './lib/local-key';
 import { initAnalytics } from './lib/analytics';
 import './index.css';
 
@@ -37,7 +38,8 @@ for (const type of ['dragover', 'drop']) {
 // Fetch the API base URL from the Tauri backend before rendering.
 // This ensures JARVIS_PORT is defined in one place (the Rust backend).
 // In non-Tauri environments this is a no-op.
-initApiBase().finally(() => {
+// The local server key must be stored before any request is made.
+Promise.all([initLocalApiKey(), initApiBase()]).finally(() => {
   // Kick off analytics init in the background — it's never awaited so
   // a slow/failed identity fetch never delays UI render.
   void initAnalytics();

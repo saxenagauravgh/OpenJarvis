@@ -101,7 +101,12 @@ export function startLiveTalk(handlers: LiveTalkHandlers): LiveTalk {
     app.conversations.find((c) => c.id === conversationId)?.messages ?? [],
   );
   const session = startLiveSession(
-    { history, adultConfirmed: app.adultConfirmed, webSearch: liveWebSearch(app.settings) },
+    {
+      history,
+      adultConfirmed: app.adultConfirmed,
+      webSearch: liveWebSearch(app.settings),
+      assistant: app.activeAssistantId,
+    },
     {
       onStatus: handlers.onStatus,
       onMessage: (message) => {

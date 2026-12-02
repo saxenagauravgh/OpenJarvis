@@ -277,3 +277,54 @@ export interface LogEntry {
   category: 'server' | 'model' | 'chat' | 'tool';
   message: string;
 }
+
+// ── Assistants ──────────────────────────────────────────────────────
+
+export type AssistantLanguage = 'en' | 'hi' | 'hinglish';
+
+export interface AssistantFeatures {
+  web_search: boolean;
+  study_material: boolean;
+  subject_notes: boolean;
+  expert_team: boolean;
+}
+
+export interface AssistantSummary {
+  id: string;
+  name: string;
+  description: string;
+  builtin: boolean;
+  languages: AssistantLanguage[];
+  features: AssistantFeatures;
+  version: number;
+}
+
+export interface AssistantTest {
+  prompt: string;
+  must_include: string[];
+  must_avoid: string[];
+}
+
+export interface AssistantDetail extends AssistantSummary {
+  soul: string;
+  starters: string[];
+  tests: AssistantTest[];
+  history: { version: number }[];
+}
+
+export interface AssistantDraft {
+  name: string;
+  description: string;
+  soul: string;
+  languages: AssistantLanguage[];
+  features: { web_search: boolean };
+  starters: string[];
+  tests: AssistantTest[];
+}
+
+export interface AssistantTestResult {
+  prompt: string;
+  answer: string;
+  checks: { label: string; passed: boolean }[];
+  passed: boolean;
+}

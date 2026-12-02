@@ -393,6 +393,99 @@ fn project_root_near_executable(exe: &std::path::Path) -> Option<std::path::Path
 }
 
 // ---------------------------------------------------------------------------
+// Per-launch local API key
+// ---------------------------------------------------------------------------
+//
+// The desktop app starts `jarvis serve` with a random OPENJARVIS_API_KEY and
+// the webview sends it as a Bearer token on every request. This stops
+// websites open in a browser, other host names and stray local clients that do
+// not know the key from using the local server. It does NOT stop malware
+// running as the same user: the key is also written to
+// ~/.openjarvis/local-api-key (mode 0600) so same-user CLI tools and tests can
+// talk to the server.
+
+static LOCAL_API_KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn local_api_key_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(home_dir())
+        .join(".openjarvis")
+        .join("local-api-key")
+}
+
+fn write_local_api_key_file(key: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = local_api_key_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let _ = std::fs::remove_file(&path);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut f = opts.open(&path)?;
+    f.write_all(key.as_bytes())
+}
+
+/// The random key for this launch (created on first use, 256 bits, hex).
+fn local_api_key() -> &'static str {
+    LOCAL_API_KEY.get_or_init(|| {
+        let mut buf = [0u8; 32];
+        getrandom::fill(&mut buf).expect("OS random number generator unavailable");
+        let key: String = buf.iter().map(|b| format!("{:02x}", b)).collect();
+        if let Err(e) = write_local_api_key_file(&key) {
+            eprintln!("Warning: could not write local API key file: {}", e);
+        }
+        key
+    })
+}
+
+#[tauri::command]
+fn get_local_api_key() -> String {
+    local_api_key().to_string()
+}
+
+/// True for loopback server URLs. The key must never be sent anywhere else.
+fn is_local_server_url(url: &str) -> bool {
+    ["http://127.0.0.1:", "http://localhost:", "http://[::1]:"]
+        .iter()
+        .any(|p| url.starts_with(p))
+}
+
+fn with_local_auth(rb: reqwest::RequestBuilder, url: &str) -> reqwest::RequestBuilder {
+    if is_local_server_url(url) {
+        rb.bearer_auth(local_api_key())
+    } else {
+        rb
+    }
+}
+
+async fn local_get(url: impl AsRef<str>) -> Result<reqwest::Response, reqwest::Error> {
+    let url = url.as_ref();
+    with_local_auth(reqwest::Client::new().get(url), url).send().await
+}
+
+/// True only if the server on JARVIS_PORT enforces auth (401 without a token)
+/// and accepts this launch's key. A keyless or differently-keyed server (for
+/// example one started from a terminal) must not be adopted.
+async fn server_uses_our_key(client: &reqwest::Client) -> bool {
+    let url = format!("http://127.0.0.1:{}/v1/models", JARVIS_PORT);
+    let unauth = client.get(&url).send().await.map(|r| r.status());
+    let authed = client
+        .get(&url)
+        .bearer_auth(local_api_key())
+        .send()
+        .await
+        .map(|r| r.status());
+    matches!(unauth, Ok(s) if s == reqwest::StatusCode::UNAUTHORIZED)
+        && matches!(authed, Ok(s) if s != reqwest::StatusCode::UNAUTHORIZED
+            && s != reqwest::StatusCode::FORBIDDEN)
+}
+
+// ---------------------------------------------------------------------------
 // BackendManager — owns the Ollama + Jarvis server child processes
 // ---------------------------------------------------------------------------
 
@@ -1417,6 +1510,14 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                     // through to the spawn path. The server probably went
                     // away between probes.
                     // (No early return — we want to spawn our own.)
+                } else if !server_uses_our_key(&client).await {
+                    let mut s = status.lock().await;
+                    s.error = Some(format!(
+                        "An API server is already running on port {} but it was not started by this app (it does not use this launch's local access key). Stop it (for example `jarvis stop`, or quit the terminal running it), then relaunch OpenJarvis.\n\nTo identify it:\n  {}",
+                        JARVIS_PORT,
+                        port_owner_hint(),
+                    ));
+                    return;
                 } else {
                     // A newly staged key may only enter a child process that
                     // this desktop instance launched. A listener that merely
@@ -1615,6 +1716,9 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     for (key, value) in cloud_keys_for_inference(&cfg) {
         cmd.env(&key, &value);
     }
+    // Per-launch local access key: the server's AuthMiddleware then rejects
+    // every /v1 and /api request that lacks it.
+    cmd.env("OPENJARVIS_API_KEY", local_api_key());
     let jarvis_child = spawn_owned_child(&mut cmd);
 
     match jarvis_child {
@@ -1802,7 +1906,7 @@ async fn check_health(api_url: String) -> Result<serde_json::Value, String> {
             api_url
         }
     );
-    let resp = reqwest::get(&url)
+    let resp = local_get(&url)
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1817,7 +1921,7 @@ async fn fetch_energy(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/telemetry/energy", base))
+    let resp = local_get(format!("{}/v1/telemetry/energy", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1832,7 +1936,7 @@ async fn fetch_telemetry(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/telemetry/stats", base))
+    let resp = local_get(format!("{}/v1/telemetry/stats", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1847,7 +1951,7 @@ async fn fetch_traces(api_url: String, limit: u32) -> Result<serde_json::Value, 
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/traces?limit={}", base, limit))
+    let resp = local_get(format!("{}/v1/traces?limit={}", base, limit))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1862,7 +1966,7 @@ async fn fetch_trace(api_url: String, trace_id: String) -> Result<serde_json::Va
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/traces/{}", base, trace_id))
+    let resp = local_get(format!("{}/v1/traces/{}", base, trace_id))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1877,7 +1981,7 @@ async fn fetch_learning_stats(api_url: String) -> Result<serde_json::Value, Stri
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/learning/stats", base))
+    let resp = local_get(format!("{}/v1/learning/stats", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1892,7 +1996,7 @@ async fn fetch_learning_policy(api_url: String) -> Result<serde_json::Value, Str
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/learning/policy", base))
+    let resp = local_get(format!("{}/v1/learning/policy", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1907,7 +2011,7 @@ async fn fetch_memory_stats(api_url: String) -> Result<serde_json::Value, String
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/memory/stats", base))
+    let resp = local_get(format!("{}/v1/memory/stats", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1927,8 +2031,8 @@ async fn search_memory(
         api_url
     };
     let client = reqwest::Client::new();
-    let resp = client
-        .post(format!("{}/v1/memory/search", base))
+    let search_url = format!("{}/v1/memory/search", base);
+    let resp = with_local_auth(client.post(&search_url), &search_url)
         .json(&serde_json::json!({"query": query, "top_k": top_k}))
         .send()
         .await
@@ -1945,7 +2049,7 @@ async fn fetch_agents(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/agents", base))
+    let resp = local_get(format!("{}/v1/agents", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -1960,7 +2064,7 @@ async fn fetch_models(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/models", base))
+    let resp = local_get(format!("{}/v1/models", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -2007,6 +2111,7 @@ async fn run_jarvis_command(args: Vec<String>) -> Result<String, String> {
     // command forever — the "Start" button never resolved (#531). Spawn it
     // detached instead, drain stderr (a full 4 KB Windows pipe can otherwise
     // stall the child mid-startup, #309), and poll /health for readiness.
+    cmd.env("OPENJARVIS_API_KEY", local_api_key());
     cmd.stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
     let mut child = cmd
@@ -2063,7 +2168,7 @@ async fn fetch_savings(api_url: String) -> Result<serde_json::Value, String> {
     } else {
         api_url
     };
-    let resp = reqwest::get(format!("{}/v1/savings", base))
+    let resp = local_get(format!("{}/v1/savings", base))
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     resp.json()
@@ -2088,8 +2193,7 @@ async fn transcribe_audio(
 
     let form = reqwest::multipart::Form::new().part("file", part);
 
-    let resp = client
-        .post(&url)
+    let resp = with_local_auth(client.post(&url), &url)
         .multipart(form)
         .send()
         .await
@@ -2367,8 +2471,7 @@ async fn reload_cloud_keys_at(reload_url: &str, keys: Vec<(String, String)>) {
         .into_iter()
         .map(|(key, value)| (key, serde_json::Value::String(value)))
         .collect();
-    let _ = reqwest::Client::new()
-        .post(reload_url)
+    let _ = with_local_auth(reqwest::Client::new().post(reload_url), reload_url)
         .json(&serde_json::json!({ "keys": key_map }))
         .timeout(std::time::Duration::from_secs(10))
         .send()
@@ -2926,7 +3029,7 @@ fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
 #[tauri::command]
 async fn speech_health(api_url: String) -> Result<serde_json::Value, String> {
     let url = format!("{}/v1/speech/health", api_url);
-    let resp = reqwest::get(&url)
+    let resp = local_get(&url)
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
     let body: serde_json::Value = resp
@@ -3189,7 +3292,8 @@ mod native_overlay {
         let cloud = cloud_models_json();
         let filled = html
             .replace("__SAVED_MESSAGES__", &saved)
-            .replace("__CLOUD_MODELS__", &cloud);
+            .replace("__CLOUD_MODELS__", &cloud)
+            .replace("__LOCAL_API_KEY__", crate::local_api_key());
         let base_str = nsstring(&format!("http://127.0.0.1:{}", api_port));
         let base_url: *mut Object = msg_send![class!(NSURL), URLWithString: base_str];
         let _: () = msg_send![wv,
@@ -3468,6 +3572,7 @@ pub fn run() {
             toggle_overlay,
             hide_overlay,
             get_overlay_conversation,
+            get_local_api_key,
         ])
         .build(tauri::generate_context!())
         .expect("error while building OpenJarvis Desktop")

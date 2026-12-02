@@ -1140,3 +1140,21 @@
   #print-root .answer-figure * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   @page { margin: 16mm; }
 }
+
+/* Assistants page buttons */
+.oj-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.375rem 0.75rem;
+  border-radius: 0.5rem;
+  font-size: 0.75rem;
+  cursor: pointer;
+  color: var(--color-text);
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border);
+  transition: border-color 0.15s, opacity 0.15s;
+}
+.oj-btn:hover:not(:disabled) { border-color: var(--color-accent); }
+.oj-btn:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.oj-btn:disabled { opacity: 0.5; cursor: default; }

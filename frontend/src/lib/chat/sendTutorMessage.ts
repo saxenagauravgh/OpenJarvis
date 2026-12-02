@@ -180,12 +180,21 @@ async function streamReply(
   let webSearches: string[] = [];
   let webSources: WebSource[] = [];
   let team: TeamProgress[] = [];
-  const { settings, adultConfirmed } = useAppStore.getState();
+  const { settings, adultConfirmed, activeAssistantId } = useAppStore.getState();
   const options = requestOptions(question.choices ?? tutorChoices(settings), settings);
+  // Old conversations are not rewritten: each request names the assistant
+  // that is active now.
+  const request = {
+    model,
+    messages: history,
+    adultConfirmed,
+    ...options,
+    ...(activeAssistantId ? { assistant: activeAssistantId } : {}),
+  };
 
   try {
     for await (const event of streamTutorChat(
-      { model, messages: history, adultConfirmed, ...options },
+      request,
       controller.signal,
     )) {
       if (controller.signal.aborted) break;

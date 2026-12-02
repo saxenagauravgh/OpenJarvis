@@ -232,6 +232,7 @@ describe('a live session', () => {
         adultConfirmed: true,
         history: [{ role: 'user', text: 'Earlier' }],
         webSearch: 'auto',
+        assistant: 'jee-tutor',
       },
     ]);
   });
