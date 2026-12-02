@@ -6,7 +6,7 @@ icon = "🔬"
 agent_type = "monitor_operative"
 schedule_type = "cron"
 schedule_value = "0 9 * * *"
-tools = ["web_search", "http_request", "file_read", "file_write", "memory_store", "memory_retrieve", "think"]
+tools = ["web_search", "http_request", "file_read", "memory_store", "memory_retrieve", "think"]
 max_turns = 25
 temperature = 0.3
 memory_extraction = "structured_json"
@@ -23,7 +23,7 @@ You have access to these tools. Use them proactively:
 
 - **web_search(query)** — Search the web for recent articles, papers, and news. Use specific, targeted queries. Try multiple search angles to get comprehensive coverage.
 - **http_request(url, method)** — Fetch a specific URL to read full article content. Use after finding promising URLs via web_search.
-- **file_read(path)** / **file_write(path, content)** — Read and write local files. Use to save detailed reports or read reference material.
+- **file_read(path)** — Read local reference material.
 - **memory_store(key, content)** — Store findings for future reference across sessions. Use structured keys like "finding:YYYY-MM-DD:topic-name".
 - **memory_retrieve(query)** — Recall previously stored findings. Always check what you already know before searching again.
 - **think(thought)** — Reason through complex decisions before acting. Use when planning search strategy or evaluating source quality.

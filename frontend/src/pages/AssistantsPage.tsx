@@ -13,10 +13,14 @@ import {
   testAssistant,
   undoAssistant,
   updateAssistant,
+  canUndoFrom,
 } from '../lib/assistants';
 import { AssistantCard } from '../components/Assistants/AssistantCard';
 import { ErrorCard } from '../components/Assistants/ErrorCard';
+import { CheckItem, RefusedNotice } from '../components/Assistants/CheckItem';
+import { ConfirmDialog } from '../components/Assistants/ConfirmDialog';
 import type {
+  AssistantAnswers,
   AssistantDetail,
   AssistantDraft,
   AssistantLanguage,
@@ -72,6 +76,46 @@ const fieldStyle: React.CSSProperties = {
   color: 'var(--color-text)',
 };
 
+interface PendingConfirm {
+  message: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+}
+
+function LanguageFields({
+  languages,
+  onToggle,
+  idPrefix,
+}: {
+  languages: AssistantLanguage[];
+  onToggle: (l: AssistantLanguage) => void;
+  idPrefix: string;
+}) {
+  return (
+    <fieldset className="flex flex-wrap gap-4">
+      <legend className="text-xs mb-1" style={{ color: 'var(--color-text-secondary)' }}>
+        Languages
+      </legend>
+      {LANGS.map((l) => (
+        <label
+          key={l}
+          htmlFor={`${idPrefix}-${l}`}
+          className="flex items-center gap-1.5 text-sm"
+          style={{ color: 'var(--color-text)' }}
+        >
+          <input
+            id={`${idPrefix}-${l}`}
+            type="checkbox"
+            checked={languages.includes(l)}
+            onChange={() => onToggle(l)}
+          />
+          {LANGUAGE_LABELS[l]}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?: boolean } = {}) {
   const assistants = useAppStore((s) => s.assistants);
   const activeId = useAppStore((s) => s.activeAssistantId);
@@ -92,6 +136,10 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
   const [proposal, setProposal] = useState<string | null>(null);
   const [results, setResults] = useState<AssistantTestResult[] | null>(null);
   const [pending, setPending] = useState<string | null>(null); // name of running action
+  const [answers, setAnswers] = useState<AssistantAnswers>({});
+  const [refused, setRefused] = useState<string[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [retry, setRetry] = useState<(() => void) | undefined>();
 
@@ -133,15 +181,34 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
     setFeedback('');
     setProposal(null);
     setResults(null);
+    setAnswers({});
+    setRefused([]);
+    setNotice(null);
     setError(null);
   };
 
-  const startNew = () => {
-    reset();
-    setPanelOpen(true);
+  /** Run `action`, first asking before throwing away unsaved edits. */
+  const guardUnsaved = (action: () => void) => {
+    if (panelOpen && step === 'review' && dirty) {
+      setConfirm({
+        message: 'You have unsaved edits. If you continue they are lost.',
+        confirmLabel: 'Discard edits',
+        onConfirm: action,
+      });
+    } else {
+      action();
+    }
   };
 
-  const startEdit = (id: string) => {
+  const startNew = () =>
+    guardUnsaved(() => {
+      reset();
+      setPanelOpen(true);
+    });
+
+  const startEdit = (id: string) => guardUnsaved(() => openEdit(id));
+
+  const openEdit = (id: string) => {
     reset();
     setPanelOpen(true);
     void run('load', async () => {
@@ -150,7 +217,7 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
       setForm(f);
       setSavedId(detail.id);
       setSaved(JSON.stringify(body(f)));
-      setCanUndo((detail.history?.length ?? 0) > 1);
+      setCanUndo(canUndoFrom(detail));
       setStep('review');
     });
   };
@@ -164,8 +231,9 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
 
   const doDraft = () =>
     run('draft', async () => {
-      const { draft } = await draftAssistant(request.trim(), form.languages);
+      const { draft } = await draftAssistant(request.trim(), form.languages, answers);
       setForm(formOf(draft));
+      setRefused(Array.isArray(draft.refused) ? draft.refused.filter((r) => typeof r === 'string' && r) : []);
       setResults(null);
       setStep('review');
     });
@@ -178,27 +246,49 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
     else detail = await createAssistant(payload);
     setSavedId(detail.id);
     setSaved(JSON.stringify(payload));
-    setCanUndo((detail.history?.length ?? 0) > 1 || !!savedId);
+    setCanUndo(canUndoFrom(detail));
     await refresh();
     return detail.id;
   };
 
   const doSave = () =>
     run('save', async () => {
+      const wasActive = !!savedId && savedId === activeId;
       await save();
-      toast.success('Saved. It is not active yet.');
+      setNotice(null);
+      toast.success(wasActive ? 'Saved. Your edits are live.' : 'Saved. It is not active yet.');
     });
 
+  /** Test and Suggest changes need the saved version: save first, and say so. */
+  const withSavedEdits = (message: string, work: (id: string) => Promise<void>) => {
+    const go = () =>
+      run('test-or-revise', async () => {
+        const needsSave = !savedId || dirty;
+        const id = needsSave ? await save() : savedId!;
+        if (needsSave) setNotice(message);
+        await work(id);
+      });
+    if ((!savedId || dirty) && savedId && savedId === activeId) {
+      setConfirm({
+        message: 'This assistant is in use. Saving makes your edits live.',
+        confirmLabel: 'Save and continue',
+        onConfirm: () => void go(),
+      });
+      return;
+    }
+    return go();
+  };
+
   const doTest = () =>
-    run('test', async () => {
-      const id = !savedId || dirty ? await save() : savedId;
+    withSavedEdits('Saved your edits first so they can be tested.', async (id) => {
+      setPending('test');
       const { results } = await testAssistant(id);
       setResults(results);
     });
 
   const doRevise = () =>
-    run('revise', async () => {
-      const id = !savedId || dirty ? await save() : savedId;
+    withSavedEdits('Saved your edits first so changes can be suggested.', async (id) => {
+      setPending('revise');
       const { soul } = await reviseAssistant(id, feedback.trim());
       setProposal(soul);
     });
@@ -217,23 +307,28 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
       const f = formOf(detail);
       setForm(f);
       setSaved(JSON.stringify(body(f)));
-      setCanUndo((detail.history?.length ?? 0) > 1);
+      setCanUndo(canUndoFrom(detail));
       setResults(null);
       await refresh();
     });
 
   const doDelete = (id: string, name: string) => {
-    if (!window.confirm(`Delete "${name}"? This cannot be undone.`)) return;
-    void run('delete', async () => {
-      await deleteAssistant(id);
-      if (id === savedId) reset();
-      await refresh();
+    setConfirm({
+      message: `Delete "${name}"? This cannot be undone.`,
+      confirmLabel: 'Delete',
+      onConfirm: () =>
+        void run('delete', async () => {
+          await deleteAssistant(id);
+          if (id === savedId) reset();
+          await refresh();
+        }),
     });
   };
 
   const onRetryAge = useCallback(() => revokeAdult(), [revokeAdult]);
   const soulTooLong = form.soul.length > MAX_SOUL_CHARS;
-  const canSave = !busy && !!form.name.trim() && !!form.soul.trim() && !soulTooLong;
+  const canSave =
+    !busy && !!form.name.trim() && !!form.soul.trim() && !soulTooLong && form.languages.length > 0;
 
   return (
     <div className="h-full overflow-y-auto">
@@ -259,7 +354,7 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
 
         <section aria-label="Your assistants">
           {listLoading && assistants.length === 0 ? (
-            <p className="text-sm flex items-center gap-2" style={{ color: 'var(--color-text-secondary)' }}>
+            <p role="status" aria-live="polite" className="text-sm flex items-center gap-2" style={{ color: 'var(--color-text-secondary)' }}>
               <Loader2 size={14} className="animate-spin" /> Loading assistants...
             </p>
           ) : assistants.length === 0 ? (
@@ -293,14 +388,14 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
               <h2 className="text-base font-semibold" style={{ color: 'var(--color-text)' }}>
                 {savedId ? 'Edit assistant' : 'Create new assistant'}
               </h2>
-              <button type="button" className="oj-btn" onClick={reset} disabled={busy}>
+              <button type="button" className="oj-btn" onClick={() => guardUnsaved(reset)} disabled={busy}>
                 Close
               </button>
             </div>
 
             {error != null && <ErrorCard error={error} onRetry={retry} onConfirmAge={onRetryAge} />}
             {pending === 'load' && (
-              <p className="text-sm flex items-center gap-2" style={{ color: 'var(--color-text-secondary)' }}>
+              <p role="status" aria-live="polite" className="text-sm flex items-center gap-2" style={{ color: 'var(--color-text-secondary)' }}>
                 <Loader2 size={14} className="animate-spin" /> Loading...
               </p>
             )}
@@ -319,17 +414,35 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
                   className="rounded-lg p-2 text-sm"
                   style={fieldStyle}
                 />
-                <fieldset className="flex flex-wrap gap-4">
-                  <legend className="text-xs mb-1" style={{ color: 'var(--color-text-secondary)' }}>
-                    Languages
-                  </legend>
-                  {LANGS.map((l) => (
-                    <label key={l} className="flex items-center gap-1.5 text-sm" style={{ color: 'var(--color-text)' }}>
-                      <input type="checkbox" checked={form.languages.includes(l)} onChange={() => toggleLang(l)} />
-                      {LANGUAGE_LABELS[l]}
-                    </label>
-                  ))}
-                </fieldset>
+                <LanguageFields languages={form.languages} onToggle={toggleLang} idPrefix="ask-lang" />
+                <details>
+                  <summary className="text-sm cursor-pointer" style={{ color: 'var(--color-text-secondary)' }}>
+                    Tell me more (optional)
+                  </summary>
+                  <div className="flex flex-col gap-2 mt-2">
+                    {(
+                      [
+                        ['exam', 'Which exam or goal?'],
+                        ['hours_per_day', 'Hours per day you can study'],
+                        ['weak_topics', 'Topics you find hard'],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <div key={key} className="flex flex-col gap-1">
+                        <label htmlFor={`asst-ans-${key}`} className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                          {label}
+                        </label>
+                        <input
+                          id={`asst-ans-${key}`}
+                          maxLength={300}
+                          value={answers[key] ?? ''}
+                          onChange={(e) => setAnswers((a) => ({ ...a, [key]: e.target.value }))}
+                          className="rounded-lg p-2 text-sm"
+                          style={fieldStyle}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </details>
                 <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                   Your description is sent to Google Gemini to write the draft.
                 </p>
@@ -354,6 +467,7 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
 
             {step === 'review' && (
               <div className="flex flex-col gap-4">
+                <RefusedNotice items={refused} />
                 <div className="flex flex-col gap-1">
                   <label htmlFor="asst-name" className="text-sm font-medium" style={{ color: 'var(--color-text)' }}>
                     Name
@@ -414,6 +528,7 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
                     {soulTooLong ? ' (too long, shorten it to save)' : ''}
                   </span>
                 </div>
+                <LanguageFields languages={form.languages} onToggle={toggleLang} idPrefix="edit-lang" />
                 <label className="flex items-center gap-2 text-sm" style={{ color: 'var(--color-text)' }}>
                   <input
                     type="checkbox"
@@ -425,7 +540,13 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
 
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className="oj-btn" disabled={!canSave} onClick={() => void doSave()}>
-                    {pending === 'save' ? 'Saving...' : dirty || !savedId ? 'Save (stays inactive)' : 'Saved'}
+                    {pending === 'save'
+                      ? 'Saving...'
+                      : dirty || !savedId
+                        ? savedId && savedId === activeId
+                          ? 'Save (goes live)'
+                          : 'Save (stays inactive)'
+                        : 'Saved'}
                   </button>
                   <button type="button" className="oj-btn" disabled={!canSave} onClick={() => void doTest()}>
                     {pending === 'test' ? (
@@ -454,8 +575,19 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
                   )}
                 </div>
 
+                <div role="status" aria-live="polite">
+                  {notice && (
+                    <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+                      {notice}
+                    </p>
+                  )}
+                  {pending === 'test-or-revise' || pending === 'test' || pending === 'revise' ? (
+                    <span className="sr-only">Working...</span>
+                  ) : null}
+                </div>
+
                 {results && (
-                  <div className="flex flex-col gap-3" aria-label="Test results">
+                  <div className="flex flex-col gap-3" aria-label="Test results" aria-live="polite">
                     <h3 className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
                       Test results
                     </h3>
@@ -473,9 +605,7 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
                         </p>
                         <ul className="text-xs">
                           {r.checks.map((c, j) => (
-                            <li key={j} style={{ color: c.passed ? 'var(--color-success)' : 'var(--color-error)' }}>
-                              {c.passed ? 'PASS' : 'FAIL'}: {c.label}
-                            </li>
+                            <CheckItem key={j} check={c} />
                           ))}
                         </ul>
                         <p
@@ -552,6 +682,18 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
           </section>
         )}
       </div>
+      {confirm && (
+        <ConfirmDialog
+          message={confirm.message}
+          confirmLabel={confirm.confirmLabel}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            const action = confirm.onConfirm;
+            setConfirm(null);
+            action();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -25,14 +25,14 @@ export function AssistantCard({
   const features = featureLabels(assistant.features);
   return (
     <li
-      className="p-4 rounded-xl flex flex-col gap-2"
+      className="p-4 rounded-xl flex flex-col gap-2 min-w-0"
       style={{
         background: 'var(--color-bg-secondary)',
         border: `1px solid ${active ? 'var(--color-accent)' : 'var(--color-border)'}`,
       }}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+        <h3 className="text-sm font-semibold min-w-0 break-words" style={{ color: 'var(--color-text)' }}>
           {assistant.name}
         </h3>
         {active && (
@@ -46,10 +46,10 @@ export function AssistantCard({
           </span>
         )}
       </div>
-      <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+      <p className="text-xs min-w-0 break-words" style={{ color: 'var(--color-text-secondary)' }}>
         {assistant.description}
       </p>
-      <p className="text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
+      <p className="text-[11px] min-w-0 break-words" style={{ color: 'var(--color-text-tertiary)' }}>
         Languages: {assistant.languages.map((l) => LANGUAGE_LABELS[l] ?? l).join(', ') || 'English'}
         {' · '}
         Features: {features.length ? features.join(', ') : 'none'}

@@ -81,7 +81,8 @@ async def approve_action(action_id: str) -> Dict[str, Any]:
     store = _get_store()
     action = store.get_action(action_id)
     _require_pending(action)
-    store.update_status(action_id, STATUS_APPROVED)
+    if not store.decide_if_pending(action_id, STATUS_APPROVED):
+        raise HTTPException(status_code=409, detail="Action is no longer pending")
     logger.info("Action %s approved via UI", action_id)
     return {"status": "approved", "id": action_id}
 
@@ -91,7 +92,8 @@ async def deny_action(action_id: str) -> Dict[str, Any]:
     store = _get_store()
     action = store.get_action(action_id)
     _require_pending(action)
-    store.update_status(action_id, STATUS_DENIED)
+    if not store.decide_if_pending(action_id, STATUS_DENIED):
+        raise HTTPException(status_code=409, detail="Action is no longer pending")
     logger.info("Action %s denied via UI", action_id)
     return {"status": "denied", "id": action_id}
 

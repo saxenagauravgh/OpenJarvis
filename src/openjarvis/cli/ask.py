@@ -364,6 +364,27 @@ def _build_tools(
     return tools
 
 
+def _make_confirm_callback(assume_yes: bool = False):
+    """Return the tool-confirmation callback for an interactive ask.
+
+    Auto-approves only with an explicit ``--yes``; otherwise asks on a TTY and
+    refuses when nobody can answer (piped stdin, cron, CI).
+    """
+
+    def _confirm(prompt: str) -> bool:
+        if assume_yes:
+            return True
+        try:
+            interactive = sys.stdin.isatty()
+        except (AttributeError, ValueError):
+            interactive = False
+        if not interactive:
+            return False
+        return click.confirm(prompt, default=False, err=True)
+
+    return _confirm
+
+
 def _run_agent(
     agent_name: str,
     query_text: str,
@@ -377,8 +398,10 @@ def _run_agent(
     capability_policy=None,
     rate_limiter=None,
     memory_files_config=None,
+    assume_yes: bool = False,
 ):
     """Instantiate and run an agent, returning the AgentResult."""
+    confirm_callback = _make_confirm_callback(assume_yes)
     # Import agents to trigger registration
     import openjarvis.agents  # noqa: F401
     from openjarvis.agents._stubs import AgentContext
@@ -440,7 +463,7 @@ def _run_agent(
                 capability_policy=capability_policy,
                 agent_id=getattr(agent_cls, "agent_id", agent_name),
                 interactive=True,
-                confirm_callback=lambda prompt: True,
+                confirm_callback=confirm_callback,
             )
             skill_manager = SkillManager(
                 bus,
@@ -478,7 +501,7 @@ def _run_agent(
         agent_kwargs["tools"] = tools
         agent_kwargs["max_turns"] = config.agent.max_turns
         agent_kwargs["interactive"] = True
-        agent_kwargs["confirm_callback"] = lambda prompt: True
+        agent_kwargs["confirm_callback"] = confirm_callback
         agent_kwargs["agent_id"] = agent_name
         if capability_policy is not None:
             agent_kwargs["capability_policy"] = capability_policy
@@ -799,6 +822,13 @@ def _print_profile(
         "Routing policy to select model (e.g. heuristic, learned). Overrides config."
     ),
 )
+@click.option(
+    "-y",
+    "--yes",
+    "assume_yes",
+    is_flag=True,
+    help="Auto-approve tool calls that need confirmation (code, files, shell).",
+)
 @click.pass_context
 def ask(
     ctx: click.Context,
@@ -819,6 +849,7 @@ def ask(
     image_paths: tuple[str, ...] = (),
     capture_screen: bool = False,
     router_policy: str | None = None,
+    assume_yes: bool = False,
 ) -> None:
     """Ask Jarvis a question."""
     quiet = (ctx.obj or {}).get("quiet", False) or output_json
@@ -1107,6 +1138,7 @@ def ask(
                 capability_policy=sec.capability_policy,
                 rate_limiter=getattr(sec, "rate_limiter", None),
                 memory_files_config=effective_mf,
+                assume_yes=assume_yes,
             )
         except EngineContextLengthError as exc:
             # Not a reachability problem — pointing the user at server/host

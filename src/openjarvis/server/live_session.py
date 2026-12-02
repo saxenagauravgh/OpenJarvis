@@ -214,11 +214,13 @@ def live_config(
             required=["markdown"],
         ),
     )
-    settings = types.FunctionDeclaration(
-        **tutor_settings.declaration(), behavior=types.Behavior.NON_BLOCKING
-    )
-    declarations = [board, settings]
+    declarations = [board]
     if tutor:
+        declarations.append(
+            types.FunctionDeclaration(
+                **tutor_settings.declaration(), behavior=types.Behavior.NON_BLOCKING
+            )
+        )
         declarations.append(
             types.FunctionDeclaration(
                 **tutor_knowledge.study_tool(), behavior=types.Behavior.NON_BLOCKING
@@ -834,7 +836,7 @@ class LiveBridge:
             return
         if call.name == BOARD_TOOL_NAME:
             response = self._show_on_board(args)
-        elif call.name == tutor_settings.TOOL_NAME:
+        elif call.name == tutor_settings.TOOL_NAME and self._tutor:
             action = tutor_settings.validate(args)
             if action:
                 self._emit({"type": "action", "turnId": self._turn_id, **action})

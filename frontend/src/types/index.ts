@@ -320,11 +320,27 @@ export interface AssistantDraft {
   features: { web_search: boolean };
   starters: string[];
   tests: AssistantTest[];
+  /** Things from the request that the draft left out, in plain sentences. */
+  refused?: string[];
+}
+
+export interface AssistantAnswers {
+  exam?: string;
+  hours_per_day?: string;
+  weak_topics?: string;
+}
+
+export interface AssistantCheck {
+  label: string;
+  passed: boolean;
+  /** false when the check could not be graded; passed is then not meaningful. */
+  graded?: boolean;
+  reason?: string;
 }
 
 export interface AssistantTestResult {
   prompt: string;
   answer: string;
-  checks: { label: string; passed: boolean }[];
+  checks: AssistantCheck[];
   passed: boolean;
 }

@@ -355,3 +355,28 @@ class TestApprovalStoreIntegration:
         resp = client.get("/v1/approvals/pending")
         tiers = {a["tier"] for a in resp.json()["actions"]}
         assert tiers == {"trivial", "low", "medium", "high"}
+
+
+@pytest.mark.skipif(not HAS_FASTAPI, reason="fastapi required")
+class TestAtomicDecision:
+    def test_competing_decisions_second_gets_409(self, client, approval_store):
+        action_id = _queue(approval_store)
+        assert client.post(f"/v1/approvals/{action_id}/approve").status_code == 200
+        assert client.post(f"/v1/approvals/{action_id}/deny").status_code == 409
+        assert approval_store.get_action(action_id).status == STATUS_APPROVED
+
+    def test_loser_of_a_race_is_rejected_even_past_the_precheck(
+        self, client, approval_store, monkeypatch
+    ):
+        """Both requests pass the read-then-check; only one UPDATE may win."""
+        import openjarvis.server.approval_routes as ar
+
+        action_id = _queue(approval_store)
+        stale = approval_store.get_action(action_id)
+        monkeypatch.setattr(ar, "_require_pending", lambda _a: stale)
+        assert client.post(f"/v1/approvals/{action_id}/deny").status_code == 200
+        assert client.post(f"/v1/approvals/{action_id}/approve").status_code == 409
+        assert approval_store.get_action(action_id).status == STATUS_DENIED
+
+    def test_decide_if_pending_returns_false_for_unknown(self, approval_store):
+        assert approval_store.decide_if_pending("nope", STATUS_APPROVED) is False

@@ -5,12 +5,14 @@ from __future__ import annotations
 import logging
 import os
 import pathlib
+import sys
 import threading
 import time
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.requests import HTTPConnection
 
 from openjarvis.server.analytics_routes import (
     configure_analytics,
@@ -25,7 +27,10 @@ from openjarvis.server.comparison import comparison_router
 from openjarvis.server.connectors_router import create_connectors_router
 from openjarvis.server.dashboard import dashboard_router
 from openjarvis.server.digest_routes import create_digest_router
-from openjarvis.server.origin import DEFAULT_ALLOWED_ORIGINS
+from openjarvis.server.origin import (
+    DEFAULT_ALLOWED_ORIGINS,
+    connection_origin_allowed,
+)
 from openjarvis.server.research_router import router as research_router
 from openjarvis.server.routes import router
 from openjarvis.server.tutor_routes import router as tutor_router
@@ -160,6 +165,47 @@ class _NoCacheStaticFiles(StaticFiles):
         await super().__call__(scope, receive, _send_with_headers)
 
 
+class OriginGuardMiddleware:
+    """Reject state-changing HTTP requests from untrusted browser origins.
+
+    Pure ASGI (not ``BaseHTTPMiddleware``) so streaming and WebSockets are
+    untouched; WebSocket handshakes check their own Origin in the handlers.
+    """
+
+    _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+    def __init__(self, app) -> None:  # noqa: ANN001
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        kind = scope["type"]
+        path = scope.get("path", "")
+        guarded = path.startswith("/v1/") or path.startswith("/api/")
+        if guarded and kind == "http":
+            if scope.get("method", "GET") not in self._SAFE_METHODS and (
+                not connection_origin_allowed(HTTPConnection(scope))
+            ):
+                response = JSONResponse(
+                    {
+                        "detail": {
+                            "code": "untrusted_origin",
+                            "message": "Requests from this website are not allowed.",
+                        }
+                    },
+                    status_code=403,
+                )
+                await response(scope, receive, send)
+                return
+        elif guarded and kind == "websocket":
+            # Cross-site WebSocket hijacking: browsers attach Origin to the
+            # handshake but never enforce CORS on it.
+            if not connection_origin_allowed(HTTPConnection(scope)):
+                await receive()  # websocket.connect
+                await send({"type": "websocket.close", "code": 1008})
+                return
+        await self.app(scope, receive, send)
+
+
 def create_app(
     engine,
     model: str,
@@ -184,6 +230,7 @@ def create_app(
     api_key: str = "",
     webhook_config: dict | None = None,
     cors_origins: list[str] | None = None,
+    allowed_hosts: list[str] | None = None,
 ) -> FastAPI:
     """Create and configure the FastAPI application.
 
@@ -507,6 +554,12 @@ def create_app(
         except Exception as exc:
             logger.debug("Auth middleware init skipped: %s", exc)
 
+    # Global Origin guard: a browser page on a foreign origin must not be able
+    # to trigger side effects (cross-site ``text/plain`` POSTs skip CORS
+    # preflight). Applies with or without an API key. No Origin header (curl,
+    # CLI, native clients) passes. Sits inside CORS so the 403 stays readable.
+    app.add_middleware(OriginGuardMiddleware)
+
     # Register CORS last so it is the outermost middleware. In addition to
     # handling preflights, this ensures browser clients can read 401 responses
     # produced directly by AuthMiddleware instead of seeing an opaque CORS
@@ -523,13 +576,19 @@ def create_app(
     # outermost middleware and rejects foreign Hosts before anything else runs.
     from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-    # "[" is what Starlette extracts from "[::1]:port" (it splits on ":").
-    _allowed_hosts = ["127.0.0.1", "localhost", "[::1]", "[", "testserver"]
-    _allowed_hosts += [
-        h.strip()
-        for h in os.environ.get("OPENJARVIS_ALLOWED_HOSTS", "").split(",")
-        if h.strip()
-    ]
+    if allowed_hosts is None:
+        # "[" is what Starlette extracts from "[::1]:port" (it splits on ":").
+        _allowed_hosts = ["127.0.0.1", "localhost", "[::1]", "["]
+        # TestClient's default Host; only allowed when running under pytest.
+        if "pytest" in sys.modules:
+            _allowed_hosts.append("testserver")
+        _allowed_hosts += [
+            h.strip()
+            for h in os.environ.get("OPENJARVIS_ALLOWED_HOSTS", "").split(",")
+            if h.strip()
+        ]
+    else:
+        _allowed_hosts = list(allowed_hosts)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=_allowed_hosts)
 
     # Mount webhook routes (always — SendBlue may be configured dynamically)

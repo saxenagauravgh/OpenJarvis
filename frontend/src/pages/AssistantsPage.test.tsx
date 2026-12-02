@@ -16,6 +16,8 @@ vi.mock('../lib/store', async (orig) => ({
 import { AssistantsPage } from './AssistantsPage';
 import { WebPills } from '../components/Chat/WebPills';
 import { ErrorCard } from '../components/Assistants/ErrorCard';
+import { CheckItem, RefusedNotice } from '../components/Assistants/CheckItem';
+import { ConfirmDialog } from '../components/Assistants/ConfirmDialog';
 import { AssistantApiError, CUSTOM_FIXTURE, TUTOR_FIXTURE } from '../lib/assistants';
 
 const page = (open = false) => renderToStaticMarkup(<AssistantsPage initialPanelOpen={open} />);
@@ -99,5 +101,39 @@ describe('pills per assistant', () => {
     const html = pills();
     expect(html).toContain('Deep');
     expect(html).not.toContain('Expert team');
+  });
+});
+
+describe('assistant editor details', () => {
+  it('offers the optional "Tell me more" answers', () => {
+    const html = page(true);
+    expect(html).toContain('Tell me more (optional)');
+    expect(html).toContain('maxLength="300"');
+    expect(html).toContain('Which exam or goal?');
+  });
+
+  it('says what was left out', () => {
+    const html = renderToStaticMarkup(<RefusedNotice items={['I did not add medical advice.']} />);
+    expect(html).toContain('What I left out');
+    expect(html).toContain('I did not add medical advice.');
+    expect(renderToStaticMarkup(<RefusedNotice items={[]} />)).toBe('');
+  });
+
+  it('shows NOT GRADED in words, with the reason', () => {
+    const html = renderToStaticMarkup(
+      <CheckItem check={{ label: 'Stays polite', passed: false, graded: false, reason: 'Grader was busy' }} />,
+    );
+    expect(html).toContain('NOT GRADED: Stays polite');
+    expect(html).toContain('Grader was busy');
+    expect(renderToStaticMarkup(<CheckItem check={{ label: 'a', passed: true }} />)).toContain('PASS');
+  });
+
+  it('renders an in-page confirm dialog', () => {
+    const html = renderToStaticMarkup(
+      <ConfirmDialog message="Delete it?" confirmLabel="Delete" onConfirm={() => {}} onCancel={() => {}} />,
+    );
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('Delete it?');
+    expect(html).toContain('Cancel');
   });
 });

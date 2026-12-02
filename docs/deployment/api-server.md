@@ -279,6 +279,112 @@ encoding, not encryption; use `wss://` for remote connections and treat the
     WebSocket clients must migrate to `Authorization` or the browser
     subprotocol format above.
 
+## Authentication and network safety
+
+### API key
+
+When `OPENJARVIS_API_KEY` (or `[server.auth].api_key`) is set, every request
+under `/v1/*`, `/api/*`, `/metrics`, `/docs`, `/redoc` and `/openapi.json` must
+send `Authorization: Bearer <key>`. `/health` stays open. The one exemption is
+the browser redirect at the end of an OAuth sign-in, described below. Binding
+a non-loopback address refuses to start without a key.
+
+`GET /health` also answers with an `X-OpenJarvis-Proof` header when a key is
+set: the lowercase hex HMAC-SHA256 of `openjarvis-health-v1`, keyed with the
+API key. A client that knows the key uses it to confirm that the process on the
+port is really its own server.
+
+**Desktop app.** The desktop app generates a key on first launch, starts its
+bundled server with it as `OPENJARVIS_API_KEY`, and keeps a copy in
+`~/.openjarvis/local-api-key` (file mode `0600`) so same-user CLI tools can talk
+to that server. The key protects the local server from websites and from other
+machines on the network. It does not protect against malware that already runs
+as your user, because that malware can read the file too.
+
+### Allowed hosts (DNS rebinding)
+
+The server answers only requests whose `Host` header is a loopback name
+(`127.0.0.1`, `localhost`, `[::1]`). Anything else gets **HTTP 400**. This is a
+breaking change for setups that reach a loopback-bound server through another
+name, for example a reverse proxy that forwards the public `Host`. Add the names
+with a comma-separated list:
+
+```bash
+export OPENJARVIS_ALLOWED_HOSTS=jarvis.example.com,box.tailnet.example
+```
+
+When `jarvis serve` binds a non-loopback address (for example `0.0.0.0` in
+Docker or systemd), any `Host` is accepted because an API key is mandatory
+there. `create_app(..., allowed_hosts=[...])` sets the list when you embed the
+app yourself.
+
+### Origin guard
+
+A website can send a "simple" cross-site `POST` (for example `text/plain`) to a
+local server without a CORS preflight. Every non-`GET`/`HEAD`/`OPTIONS` request
+to `/v1/*` and `/api/*` that carries an `Origin` header outside the allowed list
+(`OPENJARVIS_CORS_ORIGINS`, by default the local dev and Tauri origins) is
+rejected with **HTTP 403 before the handler runs**, with or without an API key.
+WebSocket handshakes from foreign origins are closed the same way. Requests
+without an `Origin` header (curl, the CLI, native clients) are not affected.
+
+### Connector OAuth (Google Drive, Gmail, ...)
+
+The consent window is opened in a browser, which cannot send a Bearer header.
+The flow is therefore state-checked:
+
+1. The client calls `POST /v1/connectors/{id}/oauth/begin` (authenticated). The
+   response is `{"url": "<provider consent URL>"}`; the URL contains a fresh
+   one-time `state`.
+2. The client opens that URL in a browser window.
+3. The provider redirects to `GET /v1/connectors/{id}/oauth/callback`. This is
+   the only unauthenticated route under `/v1`, and it only accepts a `state`
+   issued for that connector in the last 10 minutes and not used before.
+   Anything else shows "Authorization expired or invalid. Start again from
+   OpenJarvis." (HTTP 400) and the code is never exchanged.
+
+`GET /v1/connectors/{id}/oauth/start` (authenticated, redirects to the same URL)
+still exists for the CLI.
+
+### Tools that need confirmation
+
+`code_interpreter`, `repl`, `shell_exec`, `file_write`, `apply_patch`,
+`skill_manage` and `git_commit` ask for confirmation before they run, as do MCP
+tools their server marks `destructiveHint`. Managed (background) agents have no
+human to ask, so those calls are refused and the built-in templates do not list
+them. In `jarvis ask`, pass `--yes` to auto-approve, or answer the prompt on a
+terminal; with neither (piped input, cron) the call is refused.
+
+### Host coding agents
+
+Agents that drive coding tools straight on your machine (`claude_code`,
+`opencode`, `openhands`, `mini_swe_agent`) are blocked for managed agents, the
+scheduler, channels and the HTTP API unless you set
+`OPENJARVIS_ALLOW_HOST_AGENTS=1` (or `true`). Any other value, including `yes`,
+leaves them blocked.
+
+## Assistants API
+
+Assistants are tutor personas. All routes are under `/v1/assistants` and use the
+same API key and Origin guard as the rest of the API.
+
+| Route | Purpose |
+|-------|---------|
+| `GET /v1/assistants` | List assistants and the active id |
+| `POST /v1/assistants/draft` | Draft one from a request (`adultConfirmed: true` required) |
+| `POST /v1/assistants` | Create |
+| `GET`, `PUT`, `DELETE /v1/assistants/{id}` | Read, update, delete |
+| `POST /v1/assistants/{id}/test` | Run its tests (`adultConfirmed: true` required) |
+| `POST /v1/assistants/{id}/revise` | Revise the persona from feedback (`adultConfirmed: true` required) |
+| `POST /v1/assistants/{id}/activate` | Make it the active assistant |
+| `POST /v1/assistants/{id}/undo` | Restore the previous persona version |
+
+Errors are `{"detail": {"code", "message"}}`. Storage under the config
+directory (`~/.openjarvis` by default): `personas/<id>/SOUL.md` (persona text),
+`personas/<id>/assistant.json` (name, description, languages, starters, tests,
+version), `personas/<id>/history/NNN.md` (up to 20 earlier versions, for undo),
+and `assistants/active.json` (the active id).
+
 ## Streaming via SSE
 
 When `"stream": true` is set in the request, the server returns a `text/event-stream` response using Server-Sent Events (SSE). The response follows the same format as the OpenAI streaming API.

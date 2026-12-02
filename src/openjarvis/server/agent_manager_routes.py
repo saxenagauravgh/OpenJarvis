@@ -915,6 +915,10 @@ async def _stream_managed_agent(
     ``on_complete`` is provided, it runs after either streaming branch has
     finished its response-local cleanup.
     """
+    # Refuse stored rows of a host-executing type at run time, whichever
+    # route reached here.
+    _reject_host_agent(agent_record.get("agent_type"))
+
     import json
     import uuid
 

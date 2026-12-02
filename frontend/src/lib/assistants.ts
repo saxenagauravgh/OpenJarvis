@@ -1,6 +1,7 @@
 /** Client for /v1/assistants, plus what the interface needs to know about one. */
-import { apiFetch } from './api';
+import { apiFetch, isLocalAuthFailure, LOCAL_LOCKED_MESSAGE, reportLocalServerLocked } from './api';
 import type {
+  AssistantAnswers,
   AssistantDetail,
   AssistantDraft,
   AssistantFeatures,
@@ -19,7 +20,7 @@ export const LANGUAGE_LABELS: Record<AssistantLanguage, string> = {
   hinglish: 'Hinglish',
 };
 
-export type AssistantErrorKind = 'age' | 'busy' | 'network' | 'conflict' | 'forbidden' | 'other';
+export type AssistantErrorKind = 'age' | 'busy' | 'network' | 'conflict' | 'forbidden' | 'locked' | 'other';
 
 export class AssistantApiError extends Error {
   constructor(
@@ -55,8 +56,13 @@ export function describeAssistantError(err: unknown): { title: string; message: 
     case 'busy':
       return {
         title: 'The service is busy',
-        message: 'Gemini is busy or out of quota right now. Wait a minute and try again.',
+        message:
+          err.code === 'busy'
+            ? 'Jarvis is busy, try again in a minute.'
+            : 'Gemini is busy or out of quota right now. Wait a minute and try again.',
       };
+    case 'locked':
+      return { title: 'The app is locked', message: LOCAL_LOCKED_MESSAGE };
     case 'network':
       return {
         title: 'Cannot reach the app server',
@@ -79,6 +85,10 @@ async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T>
     });
   } catch {
     throw new AssistantApiError('network', 0, 'network', 'Cannot reach the app server.');
+  }
+  if (isLocalAuthFailure(response.status)) {
+    reportLocalServerLocked();
+    throw new AssistantApiError('locked', 401, 'locked', LOCAL_LOCKED_MESSAGE);
   }
   if (!response.ok) {
     let code = '';
@@ -106,12 +116,23 @@ export interface AssistantList {
 export const listAssistants = () => call<AssistantList>('/v1/assistants');
 export const getAssistant = (value: string) => call<AssistantDetail>(`/v1/assistants/${id(value)}`);
 
-export const draftAssistant = (request: string, languages: AssistantLanguage[]) =>
-  call<{ draft: AssistantDraft }>('/v1/assistants/draft', 'POST', {
+export const draftAssistant = (
+  request: string,
+  languages: AssistantLanguage[],
+  answers?: AssistantAnswers,
+) => {
+  const given = Object.fromEntries(
+    Object.entries(answers ?? {})
+      .map(([k, v]) => [k, (v ?? '').trim().slice(0, 300)])
+      .filter(([, v]) => v),
+  );
+  return call<{ draft: AssistantDraft }>('/v1/assistants/draft', 'POST', {
     request,
     languages,
     adultConfirmed: true,
+    ...(Object.keys(given).length ? { answers: given } : {}),
   });
+};
 
 export interface AssistantInput {
   name: string;
@@ -148,6 +169,10 @@ export const undoAssistant = (value: string) =>
 
 export const deleteAssistant = (value: string) =>
   call<void>(`/v1/assistants/${id(value)}`, 'DELETE');
+
+/** Each history entry is a replaced version, so any entry can be restored. */
+export const canUndoFrom = (detail: { history?: unknown[] } | null | undefined): boolean =>
+  (detail?.history?.length ?? 0) > 0;
 
 /** What the chat interface should offer for an assistant. */
 export interface Capabilities {

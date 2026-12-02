@@ -17,6 +17,7 @@ import type {
   TokenUsage,
 } from '../types';
 import type { ManagedAgent } from './api';
+import { onLocalServerLocked } from './api';
 import { DEFAULT_MODEL, isCloudModel, isEmbedOnlyModel } from './model-capabilities';
 import { loadAdultConfirmation, saveAdultConfirmation } from './age-gate';
 import { serializeToolCallArguments } from './tool-call';
@@ -226,6 +227,11 @@ interface AppState {
   setAssistants: (items: AssistantSummary[], active?: string) => void;
   refreshAssistants: () => Promise<void>;
   activateAssistant: (id: string) => Promise<void>;
+  /** Set when the app could not unlock its own server; shown as a banner. */
+  serverLockedMessage: string | null;
+  setServerLockedMessage: (message: string | null) => void;
+  /** Conversation id -> message ids after which "Now chatting with X" shows. Not saved or sent. */
+  assistantSwitchNotes: Record<string, { afterMessageId: string; name: string }[]>;
 
   // Actions: conversations
   loadConversations: () => void;
@@ -342,6 +348,21 @@ export const useAppStore = create<AppState>((set, get) => {
     }
   };
 
+  /** Leave a "Now chatting with X" line in the open conversation (memory only). */
+  const noteAssistantSwitch = (assistantId: string) => {
+    const { activeId, messages, assistants, assistantSwitchNotes } = get();
+    const last = messages[messages.length - 1];
+    if (!activeId || !last) return;
+    const name = assistants.find((a) => a.id === assistantId)?.name || 'Jarvis tutor';
+    const notes = assistantSwitchNotes[activeId] ?? [];
+    set({
+      assistantSwitchNotes: {
+        ...assistantSwitchNotes,
+        [activeId]: [...notes.filter((n) => n.afterMessageId !== last.id), { afterMessageId: last.id, name }],
+      },
+    });
+  };
+
   const initial = loadConversations();
   // A search still marked as running was cut short when the app last closed.
   let interrupted = false;
@@ -396,15 +417,22 @@ export const useAppStore = create<AppState>((set, get) => {
     refreshAssistants: async () => {
       try {
         const { items, active } = await listAssistants();
+        const changed = get().assistants.length > 0 && active !== get().activeAssistantId;
         set({ assistants: items, activeAssistantId: active });
+        if (changed) noteAssistantSwitch(active);
       } catch {
         /* keep what we had; the built-in tutor keeps working */
       }
     },
     activateAssistant: async (id) => {
+      const before = get().activeAssistantId;
       const { active } = await activateAssistantApi(id);
       set({ activeAssistantId: active });
+      if (active !== before) noteAssistantSwitch(active);
     },
+    serverLockedMessage: null,
+    setServerLockedMessage: (message) => set({ serverLockedMessage: message }),
+    assistantSwitchNotes: {},
 
     // ── Conversations ───────────────────────────────────────────────
 
@@ -730,5 +758,8 @@ export const selectActiveAssistant = (s: {
   assistants: AssistantSummary[];
   activeAssistantId: string;
 }): AssistantSummary | null => s.assistants.find((a) => a.id === s.activeAssistantId) ?? null;
+
+// A 401 from the app's own server: show the banner (see api.ts).
+onLocalServerLocked((message) => useAppStore.getState().setServerLockedMessage(message));
 
 export { generateId };

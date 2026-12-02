@@ -72,23 +72,70 @@ export const getBase = (): string => {
   return '';
 };
 
-// Resolve the local server API key (OPENJARVIS_API_KEY). When `jarvis serve`
-// is started with a key, AuthMiddleware 401s every /v1 and /api request that
-// lacks a Bearer token — so the frontend must send it (#266). Sourced from the
-// same settings blob as the API URL, with an optional build-time env override.
-// Returns '' when unset, so a keyless local server keeps working unchanged.
-export const getApiKey = (): string => {
+// The per-launch key of the desktop app's own server lives in MEMORY only. It
+// is never written to localStorage: the settings blob is rewritten whole by the
+// store, and a key kept there is lost (or leaked into backups) on any change.
+let _localApiKey = '';
+
+export const setLocalApiKey = (key: string): void => {
+  _localApiKey = typeof key === 'string' ? key : '';
+};
+
+export const LOCAL_LOCKED_MESSAGE =
+  'The app could not unlock its local server. Quit and reopen OpenJarvis.';
+
+const readSettings = (): Record<string, unknown> => {
   try {
     const raw = localStorage.getItem('openjarvis-settings');
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed.apiKey) return String(parsed.apiKey);
+      if (parsed && typeof parsed === 'object') return parsed;
     }
   } catch {}
+  return {};
+};
+
+/** True when the configured server is this computer (or none is configured). */
+const talksToLocalServer = (): boolean => {
+  const url = getSettingsApiUrl();
+  if (!url) return true;
+  try {
+    const host = new URL(url).hostname;
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  } catch {
+    return false;
+  }
+};
+
+// Resolve the API key to send. The app's own per-launch key (memory) is used
+// for the local server; a key typed into Settings is for a remote server (or a
+// keyless-by-default dev server); the build-time env key is the last fallback.
+// Returns '' when unset, so a keyless local server keeps working unchanged.
+export const getApiKey = (): string => {
+  if (_localApiKey && talksToLocalServer()) return _localApiKey;
+  // In the desktop app a key left in Settings by an older version belongs to a
+  // previous launch and would only cause 401s: ignore it for the local server.
+  if (!(isTauri() && talksToLocalServer())) {
+    const key = readSettings().apiKey;
+    if (key) return String(key);
+  }
   if (import.meta.env.VITE_OPENJARVIS_API_KEY) {
     return import.meta.env.VITE_OPENJARVIS_API_KEY as string;
   }
   return '';
+};
+
+/** A 401 from the app's own server means the app could not unlock it. */
+export const isLocalAuthFailure = (status: number): boolean =>
+  status === 401 && talksToLocalServer() && (!!_localApiKey || isTauri());
+
+type LockListener = (message: string) => void;
+let _lockListener: LockListener | null = null;
+export const onLocalServerLocked = (fn: LockListener | null): void => {
+  _lockListener = fn;
+};
+export const reportLocalServerLocked = (): void => {
+  _lockListener?.(LOCAL_LOCKED_MESSAGE);
 };
 
 // Build request headers with the Bearer Authorization token when a local key
@@ -142,7 +189,9 @@ export const apiFetch = async (
   const headers = authHeaders(
     (init.headers as Record<string, string> | undefined) ?? {},
   );
-  return fetch(url, { ...init, headers });
+  const response = await fetch(url, { ...init, headers });
+  if (isLocalAuthFailure(response.status)) reportLocalServerLocked();
+  return response;
 };
 
 async function tauriInvoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {

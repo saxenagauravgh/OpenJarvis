@@ -67,17 +67,28 @@ class TestHostAllowlist:
         assert r.status_code == 200
 
     def test_websocket_handshake_host_checked(self):
-        from starlette.websockets import WebSocketDisconnect
+        """A real ws route: foreign Host refused, good Host + key connects."""
+        key = "oj_sk_ws_test"
+        auth = {"Authorization": f"Bearer {key}"}
+        client = TestClient(_app(api_key=key), base_url="http://127.0.0.1:8000")
+        from starlette.testclient import WebSocketDenialResponse
 
-        client = TestClient(_app(), base_url="http://127.0.0.1:8000")
-        # Any outcome other than a host rejection is fine; just not a 400.
-        try:
-            with client.websocket_connect("/v1/does-not-exist"):
+        with pytest.raises(WebSocketDenialResponse) as refused:
+            with client.websocket_connect(
+                "/v1/chat/stream", headers={**auth, "Host": "evil.example"}
+            ):
                 pass
-        except WebSocketDisconnect:
-            pass
-        except Exception as exc:  # unknown route -> 403/404, not a host error
-            assert "400" not in str(exc)
+        # The Host check fails the upgrade itself (HTTP 400), before any
+        # handler could accept or close with a policy code.
+        assert refused.value.status_code == 400
+        with client.websocket_connect("/v1/chat/stream", headers=auth) as ws:
+            ws.send_text("not json")
+            assert ws.receive_json()["type"] == "error"
+
+    @pytest.mark.parametrize("host", ["[evil", "evil.com", "127.0.0.1.evil.com"])
+    def test_bracket_special_case_does_not_open_other_hosts(self, host):
+        client = TestClient(_app())
+        assert client.get("/health", headers={"Host": host}).status_code == 400
 
 
 # --- Approvals -----------------------------------------------------------
@@ -127,7 +138,8 @@ class TestApprovals:
         a = _propose(approvals, ttl_hours=-1)
         aid = a.id if hasattr(a, "id") else a
         assert client.post(f"/v1/approvals/{aid}/approve").status_code == 409
-        assert approvals.get_action(aid).status == STATUS_PENDING or True
+        # The expired action is not decided by the rejected attempt.
+        assert approvals.get_action(aid).status == STATUS_PENDING
 
 
 # --- Host agents ---------------------------------------------------------
@@ -180,7 +192,9 @@ class TestHostAgents:
             == 400
         )
         # A stored host agent cannot be run or messaged.
+        monkeypatch.setenv("OPENJARVIS_ALLOW_HOST_AGENTS", "1")
         hid = mgr.create_agent(name="h", agent_type="mini_swe_agent")["id"]
+        monkeypatch.delenv("OPENJARVIS_ALLOW_HOST_AGENTS")
         assert client.post(f"/v1/managed-agents/{hid}/run").status_code == 400
         r = client.post(
             f"/v1/managed-agents/{hid}/messages",
@@ -201,11 +215,45 @@ class TestHostAgents:
 
 
 class TestConfirmationRefused:
-    def test_no_auto_approve_lambda(self):
-        src = (
-            Path(__file__).parents[2] / "src/openjarvis/server/agent_manager_routes.py"
-        )
-        assert not re.search(r"lambda\s+_?prompt\s*:\s*True", src.read_text())
+    @pytest.mark.parametrize(
+        "relpath",
+        [
+            "server/agent_manager_routes.py",
+            "server/api_routes.py",
+            "server/routes.py",
+            "agents/executor.py",
+            "agents/manager.py",
+            "agents/scheduler.py",
+            "server/channel_bridge.py",
+        ],
+    )
+    def test_no_auto_approve_callbacks_in_server_paths(self, relpath):
+        """No always-True confirm callback, whatever the lambda's spelling."""
+        import ast
+
+        root = Path(__file__).parents[2] / "src/openjarvis"
+        tree = ast.parse((root / relpath).read_text())
+        offenders = [
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Lambda)
+            and isinstance(node.body, ast.Constant)
+            and node.body.value is True
+        ]
+        assert offenders == [], f"{relpath}: always-True lambda at {offenders}"
+
+    def test_ast_check_catches_every_spelling(self):
+        import ast
+
+        for src in (
+            "f = lambda prompt: True",
+            "f = lambda _prompt: True",
+            "f = lambda *_: True",
+            "f = lambda p: True",
+            "f = lambda *a, **k: True",
+        ):
+            lam = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Lambda))
+            assert isinstance(lam.body, ast.Constant) and lam.body.value is True
 
     def test_confirming_tool_refused(self):
         from openjarvis.core.types import ToolCall
@@ -248,16 +296,99 @@ class TestShellEnv:
         assert "dropped" in res.content
         assert "[]" in res.content
 
-    def test_code_interpreter_requires_confirmation(self):
+    def test_code_interpreter_refused_through_the_executor(self, tmp_path):
+        from openjarvis.core.types import ToolCall
+        from openjarvis.server.agent_manager_routes import _refuse_confirmation
+        from openjarvis.tools._stubs import ToolExecutor
         from openjarvis.tools.code_interpreter import CodeInterpreterTool
 
-        assert CodeInterpreterTool().spec.requires_confirmation is True
+        marker = tmp_path / "ran"
+        code = f"open({str(marker)!r}, 'w').write('x')"
+        ex = ToolExecutor(
+            tools=[CodeInterpreterTool()],
+            interactive=True,
+            confirm_callback=_refuse_confirmation,
+        )
+        res = ex.execute(
+            ToolCall(
+                id="1",
+                name="code_interpreter",
+                arguments=__import__("json").dumps({"code": code}),
+            )
+        )
+        assert res.success is False
+        assert "denied" in res.content
+        assert not marker.exists()
 
 
 # --- API key ------------------------------------------------------------
 
 
+def _gate_routes():
+    """Every route under /v1 or /api, built from the real app so that a newly
+    added router is covered without touching this test."""
+    from starlette.routing import WebSocketRoute
+
+    app = _app(api_key="oj_sk_gate", webhook_config={})
+    out = []
+    for route in app.routes:
+        path = getattr(route, "path", "")
+        if not (path.startswith("/v1/") or path.startswith("/api/")):
+            continue
+        dummy = re.sub(r"\{[^}]+\}", "dummy", path)
+        if isinstance(route, WebSocketRoute) or type(route).__name__ == (
+            "APIWebSocketRoute"
+        ):
+            out.append(("WS", dummy))
+        else:
+            for method in sorted(getattr(route, "methods", None) or []):
+                if method not in ("HEAD", "OPTIONS"):
+                    out.append((method, dummy))
+    return out
+
+
+# Documented exemptions: the browser OAuth redirect cannot carry a header and
+# validates a one-time ``state`` itself (see connectors_router).
+_GATE_EXEMPT = {
+    ("GET", re.compile(r"^/v1/connectors/[A-Za-z0-9_-]+/oauth/callback$")),
+}
+
+
+def _exempt(method, path):
+    return any(m == method and rx.match(path) for m, rx in _GATE_EXEMPT)
+
+
+_GATE_ROUTES = [r for r in _gate_routes() if not _exempt(*r)]
+
+
 class TestApiKeyGate:
+    def test_route_list_is_not_trivially_empty(self):
+        assert len(_GATE_ROUTES) > 50
+        assert any(m == "WS" for m, _ in _GATE_ROUTES)
+
+    @pytest.mark.parametrize(
+        ("method", "path"), _GATE_ROUTES, ids=lambda v: str(v).replace("/", "_")
+    )
+    def test_every_route_rejects_missing_key(self, method, path):
+        from starlette.websockets import WebSocketDisconnect
+
+        client = TestClient(
+            _app(api_key="oj_sk_gate", webhook_config={}),
+            base_url="http://127.0.0.1:8000",
+        )
+        if method == "WS":
+            with pytest.raises(WebSocketDisconnect):
+                with client.websocket_connect(path):
+                    pass
+            return
+        resp = client.request(method, path)
+        assert resp.status_code in (401, 403), (method, path, resp.status_code)
+
+    def test_exempt_callback_is_reachable_without_key(self):
+        client = TestClient(_app(api_key="oj_sk_gate"))
+        resp = client.get("/v1/connectors/gdrive/oauth/callback?code=x")
+        assert resp.status_code == 400  # bad state, not 401
+
     def test_bearer_required(self):
         client = TestClient(_app(api_key="oj_sk_test"))
         auth = {"Authorization": "Bearer oj_sk_test"}

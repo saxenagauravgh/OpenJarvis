@@ -147,6 +147,10 @@ async def live_voice(websocket: WebSocket) -> None:
     except assistants.AssistantError:
         await _refuse(websocket, _UNKNOWN_ASSISTANT, 1008)
         return
+    except Exception as exc:  # noqa: BLE001 - a damaged assistant never crashes
+        google_common.log_failure(logger, "Could not load the assistant", exc)
+        await _refuse(websocket, google_common.error_info("internal"), 1011)
+        return
 
     try:
         if not await asyncio.to_thread(google_common.load_api_key):

@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState, useCallback } from 'react';
+import { Fragment, useRef, useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router';
 import { MessageBubble } from './MessageBubble';
 import { InputArea } from './InputArea';
@@ -30,6 +30,7 @@ export function ChatArea() {
   const developerMode = useAppStore((s) => s.settings.developerMode);
   const toggleSystemPanel = useAppStore((s) => s.toggleSystemPanel);
   const activeAssistant = useAppStore(selectActiveAssistant);
+  const switchNotes = useAppStore((s) => (s.activeId ? s.assistantSwitchNotes[s.activeId] : undefined));
   const caps = capabilities(activeAssistant);
   const isTutor = !activeAssistant || activeAssistant.builtin;
   const navigate = useNavigate();
@@ -344,13 +345,27 @@ export function ChatArea() {
               // Only the latest reply can be retried or continued.
               const canAct = isLastAssistant && !streamState.isStreaming && !msg.isResearch;
               return (
-                <MessageBubble
-                  key={msg.id}
-                  message={msg}
-                  isLive={isLastAssistant && isCurrentChatStreaming}
-                  onRetry={canAct ? handleRetry : undefined}
-                  onContinue={canAct ? handleContinue : undefined}
-                />
+                <Fragment key={msg.id}>
+                  <MessageBubble
+                    message={msg}
+                    isLive={isLastAssistant && isCurrentChatStreaming}
+                    onRetry={canAct ? handleRetry : undefined}
+                    onContinue={canAct ? handleContinue : undefined}
+                  />
+                  {switchNotes
+                    ?.filter((n) => n.afterMessageId === msg.id)
+                    .map((n, k) => (
+                      <p
+                        key={k}
+                        role="status"
+                        data-testid="assistant-switch-note"
+                        className="text-center text-xs my-3"
+                        style={{ color: 'var(--color-text-tertiary)' }}
+                      >
+                        Now chatting with {n.name}
+                      </p>
+                    ))}
+                </Fragment>
               );
             })}
             {(() => {

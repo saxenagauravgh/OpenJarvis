@@ -153,6 +153,10 @@ class _Options:
     team: bool = False
     #: What the learner typed, oldest first, without anything the server added.
     typed: tuple[str, ...] = ()
+    #: False for an assistant made by the user: no app-settings tool, its own
+    #: trace label, and nothing goes into the tutor's shared memory.
+    tutor: bool = True
+    agent: str = "tutor"
 
 
 @dataclass(frozen=True)
@@ -385,6 +389,8 @@ def _record(
     usage: dict[str, int],
     started_at: float,
     first_token_at: float,
+    agent: str = "tutor",
+    remember: bool = True,
 ) -> None:
     """Best-effort trace, telemetry and memory; never affects the reply."""
     ended_at = time.time()
@@ -398,7 +404,7 @@ def _record(
             result=answer,
             model=candidate.model,
             engine=engine,
-            agent="tutor",
+            agent=agent,
             started_at=started_at,
             ended_at=ended_at,
         )
@@ -440,6 +446,8 @@ def _record(
         except Exception:  # noqa: BLE001
             logger.debug("Tutor telemetry failed", exc_info=True)
 
+    if not remember:
+        return
     _record_completed_exchange(
         getattr(state, "memory_service", None),
         query,
@@ -643,7 +651,8 @@ async def _tutor_events(
             while True:
                 functions: list[dict[str, Any]] = []
                 if candidate.provider == "gemini" and not (checking or no_functions):
-                    functions.append(tutor_settings.declaration())
+                    if options.tutor:
+                        functions.append(tutor_settings.declaration())
                     if may_search:
                         functions.append(tutor_search.declaration())
                 declared = {f["name"] for f in functions}
@@ -758,6 +767,8 @@ async def _tutor_events(
                     usage=usage,
                     started_at=started_at,
                     first_token_at=first_token_at,
+                    agent=options.agent,
+                    remember=options.tutor,
                 )
             except Exception:  # noqa: BLE001 — bookkeeping never breaks a reply
                 logger.debug("Tutor bookkeeping failed", exc_info=True)
@@ -881,6 +892,8 @@ async def tutor_chat(body: TutorChatRequest, request: Request):
     options = _Options(
         web_search=body.webSearch if assistant.feature("web_search") else "off",
         team=body.team and assistant.feature("expert_team"),
+        tutor=assistant.tutor,
+        agent="tutor" if assistant.tutor else assistant.id,
         typed=tuple(
             turn.content.strip()
             for turn in body.messages

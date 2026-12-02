@@ -95,3 +95,27 @@ describe('assistant store', () => {
     expect(useAppStore.getState().activeAssistantId).toBe('jee-tutor');
   });
 });
+
+describe('assistants client details', () => {
+  it('sends trimmed answers only when given', async () => {
+    reply = () => json({ draft: {} });
+    const { draftAssistant } = await import('./assistants');
+    await draftAssistant('help', ['en'], { exam: '  JEE  ', weak_topics: '', hours_per_day: 'x'.repeat(400) });
+    const body = JSON.parse(calls[0].init.body as string);
+    expect(body.answers).toEqual({ exam: 'JEE', hours_per_day: 'x'.repeat(300) });
+  });
+
+  it('says plainly that Jarvis is busy on 429 busy', async () => {
+    reply = () => json({ detail: { code: 'busy', message: 'x' } }, 429);
+    const { activateAssistant, describeAssistantError } = await import('./assistants');
+    const err = await activateAssistant('x').catch((e) => e);
+    expect(describeAssistantError(err).message).toBe('Jarvis is busy, try again in a minute.');
+  });
+
+  it('offers undo only when history holds a replaced version', async () => {
+    const { canUndoFrom } = await import('./assistants');
+    expect(canUndoFrom({ history: [] })).toBe(false);
+    expect(canUndoFrom({ history: [{ version: 1 }] })).toBe(true);
+    expect(canUndoFrom(undefined)).toBe(false);
+  });
+});

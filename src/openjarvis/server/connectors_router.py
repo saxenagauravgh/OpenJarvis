@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import logging
+import secrets
 import threading
+import time
+from collections import OrderedDict
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
@@ -24,6 +27,55 @@ else:
         Request = Any  # type: ignore[assignment,misc]
 
 logger = logging.getLogger(__name__)
+
+# One-time OAuth ``state`` values. The consent flow ends in a plain browser
+# navigation to /oauth/callback, which cannot carry the API key, so that single
+# GET is exempt from key auth and instead requires a state minted by an
+# authenticated call (``/oauth/begin`` or ``/oauth/start``).
+_OAUTH_STATE_TTL_SECONDS = 600.0
+_OAUTH_STATE_MAX = 50
+_oauth_states: "OrderedDict[str, tuple[str, float]]" = OrderedDict()
+_oauth_states_lock = threading.Lock()
+
+
+def _mint_oauth_state(connector_id: str) -> str:
+    state = secrets.token_urlsafe(24)
+    now = time.monotonic()
+    with _oauth_states_lock:
+        for key in [k for k, (_, exp) in _oauth_states.items() if exp <= now]:
+            _oauth_states.pop(key, None)
+        _oauth_states[state] = (connector_id, now + _OAUTH_STATE_TTL_SECONDS)
+        while len(_oauth_states) > _OAUTH_STATE_MAX:
+            _oauth_states.popitem(last=False)
+    return state
+
+
+def _consume_oauth_state(connector_id: str, state: str) -> bool:
+    """Single-use check: valid, unexpired and minted for this connector."""
+    if not state:
+        return False
+    with _oauth_states_lock:
+        entry = _oauth_states.pop(state, None)
+    if entry is None:
+        return False
+    bound_id, expires = entry
+    return bound_id == connector_id and expires > time.monotonic()
+
+
+def _oauth_invalid_page() -> Any:
+    from fastapi.responses import HTMLResponse
+
+    style = "font-family:system-ui;text-align:center;padding:60px"
+    return HTMLResponse(
+        content=(
+            f"<html><body style='{style}'>"
+            "<h2 style='color:#ef4444'>Authorization expired or invalid</h2>"
+            "<p>Authorization expired or invalid. Start again from OpenJarvis.</p>"
+            "</body></html>"
+        ),
+        status_code=400,
+    )
+
 
 # Module-level cache of connector instances (keyed by connector_id).
 _instances: Dict[str, Any] = {}
@@ -740,12 +792,8 @@ def create_connectors_router():
             "status": "disconnected",
         }
 
-    @router.get("/{connector_id}/oauth/start")
-    async def oauth_start(connector_id: str, request: Request):
-        """Redirect to the OAuth provider's consent page.
-
-        The callback will come back to /v1/connectors/{id}/oauth/callback.
-        """
+    def _build_oauth_url(connector_id: str, request: Request) -> str:
+        """Validate the connector and build the provider consent URL."""
         from urllib.parse import urlencode
 
         from openjarvis.connectors.oauth import (
@@ -780,12 +828,28 @@ def create_connectors_router():
             "response_type": "code",
             "scope": " ".join(provider.scopes),
             **provider.extra_auth_params,
+            "state": _mint_oauth_state(connector_id),
         }
-        auth_url = f"{provider.auth_endpoint}?{urlencode(params)}"
+        return f"{provider.auth_endpoint}?{urlencode(params)}"
 
+    @router.post("/{connector_id}/oauth/begin")
+    async def oauth_begin(connector_id: str, request: Request):
+        """Return the provider consent URL (with a fresh one-time ``state``).
+
+        Authenticated like every other route; the client then opens the URL
+        in a browser window, which cannot carry the Authorization header.
+        """
+        return {"url": _build_oauth_url(connector_id, request)}
+
+    @router.get("/{connector_id}/oauth/start")
+    async def oauth_start(connector_id: str, request: Request):
+        """Redirect to the OAuth provider's consent page (authenticated).
+
+        The callback will come back to /v1/connectors/{id}/oauth/callback.
+        """
         from fastapi.responses import RedirectResponse
 
-        return RedirectResponse(url=auth_url)
+        return RedirectResponse(url=_build_oauth_url(connector_id, request))
 
     @router.get("/{connector_id}/oauth/callback")
     @_serialized_async
@@ -794,8 +858,15 @@ def create_connectors_router():
         request: Request,
         code: str = "",
         error: str = "",
+        state: str = "",
     ):
-        """Handle OAuth callback from the provider."""
+        """Handle OAuth callback from the provider.
+
+        Exempt from API-key auth (a browser redirect cannot send it), so a
+        valid one-time ``state`` minted for this connector is mandatory.
+        """
+        import html
+
         from fastapi.responses import HTMLResponse
 
         from openjarvis.connectors.oauth import (
@@ -807,6 +878,9 @@ def create_connectors_router():
             save_tokens,
         )
 
+        if not _consume_oauth_state(connector_id, state):
+            return _oauth_invalid_page()
+
         _ensure_connectors_registered()
 
         _reject_pending_disconnect(connector_id)
@@ -817,7 +891,7 @@ def create_connectors_router():
                 content=(
                     f"<html><body style='{_style}'>"
                     f"<h2 style='color:#ef4444'>Authorization Failed</h2>"
-                    f"<p>{error}</p>"
+                    f"<p>{html.escape(error)}</p>"
                     "<script>setTimeout(()=>window.close(),3000)</script>"
                     "</body></html>"
                 ),
@@ -850,7 +924,7 @@ def create_connectors_router():
                 content=(
                     f"<html><body style='{_style}'>"
                     f"<h2 style='color:#ef4444'>Token Exchange Failed</h2>"
-                    f"<p>{exc}</p>"
+                    f"<p>{html.escape(str(exc))}</p>"
                     "</body></html>"
                 ),
                 status_code=500,

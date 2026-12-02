@@ -52,6 +52,8 @@ async def _run(function, *args):
 class DraftRequest(BaseModel):
     request: str
     languages: Optional[List[str]] = None
+    #: Optional guided answers: exam, hours_per_day, weak_topics (300 chars each).
+    answers: Optional[dict[str, Any]] = None
     adultConfirmed: Any = False
 
 
@@ -90,7 +92,7 @@ async def draft(body: DraftRequest, request: Request) -> dict[str, Any]:
     _adult(body.adultConfirmed)
     try:
         made = await assistant_maker.draft(
-            request.app.state, body.request, body.languages
+            request.app.state, body.request, body.languages, body.answers
         )
     except AssistantError as exc:
         raise _http(exc) from None
@@ -125,7 +127,13 @@ async def test(assistant_id: str, body: TestRequest, request: Request) -> dict:
             status_code=400,
             detail={"code": "no_tests", "message": "This assistant has no tests."},
         )
-    return {"results": await assistant_maker.run_tests(request.app.state, item)}
+    try:
+        results = await assistant_maker.run_tests(
+            request.app.state, item, request.is_disconnected
+        )
+    except AssistantError as exc:
+        raise _http(exc) from None
+    return {"results": results}
 
 
 @router.post("/{assistant_id}/revise")
