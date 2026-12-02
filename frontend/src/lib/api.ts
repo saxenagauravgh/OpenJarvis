@@ -1212,3 +1212,44 @@ export async function setInferenceSource(
 export const stageInferenceSource = (
   src: InferenceSource & { apiKey?: string },
 ): Promise<void> => setInferenceSource(src, { pending: true });
+
+// ---------------------------------------------------------------------------
+// Network proxy (desktop app only). Applied when the app starts.
+// ---------------------------------------------------------------------------
+
+export interface ProxySettings {
+  enabled: boolean;
+  url: string;
+  username: string;
+  no_proxy: string;
+  has_password: boolean;
+}
+
+export async function getProxySettings(): Promise<ProxySettings | null> {
+  if (!isTauri()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return await invoke<ProxySettings>('get_proxy_settings');
+}
+
+/** `password`: undefined keeps the stored one, '' removes it. */
+export async function saveProxySettings(s: {
+  enabled: boolean;
+  url: string;
+  username: string;
+  noProxy: string;
+  password?: string;
+}): Promise<void> {
+  if (!isTauri()) throw new Error('Proxy settings are available in the desktop app only.');
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('save_proxy_settings', {
+      enabled: s.enabled,
+      url: s.url,
+      username: s.username,
+      noProxy: s.noProxy,
+      password: s.password ?? null,
+    });
+  } catch (e: any) {
+    throw new Error(e?.message ?? e ?? 'Failed to save proxy settings');
+  }
+}

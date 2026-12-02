@@ -3329,8 +3329,201 @@ async fn hide_overlay() -> Result<(), String> {
 // App entry point
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// User-configured network proxy (~/.openjarvis/proxy.json)
+//
+// Off by default, so machines without a proxy behave exactly as before. When
+// enabled, it is applied to this process's environment at launch, before any
+// thread or child starts: `jarvis serve`, uv, git and this app's own HTTP
+// clients all read HTTP(S)_PROXY / NO_PROXY. Loopback is always exempt so the
+// app keeps reaching its local server and Ollama. The password lives in the
+// OS secure store, never in the JSON file.
+// ---------------------------------------------------------------------------
+
+const PROXY_PASSWORD_ENTRY: &str = "OPENJARVIS_PROXY_PASSWORD";
+const PROXY_ALWAYS_BYPASS: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
+
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
+struct ProxyConfig {
+    #[serde(default)]
+    enabled: bool,
+    /// e.g. "http://10.0.0.1:3128" (scheme optional, defaults to http).
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    username: String,
+    /// Extra comma-separated hosts that bypass the proxy.
+    #[serde(default)]
+    no_proxy: String,
+}
+
+#[derive(serde::Serialize)]
+struct ProxyStatus {
+    enabled: bool,
+    url: String,
+    username: String,
+    no_proxy: String,
+    has_password: bool,
+}
+
+fn proxy_config_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(home_dir())
+        .join(".openjarvis")
+        .join("proxy.json")
+}
+
+fn read_proxy_config() -> ProxyConfig {
+    std::fs::read_to_string(proxy_config_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn proxy_password_entry() -> Result<keyring::Entry, String> {
+    keyring::Entry::new(SECURE_KEY_SERVICE, PROXY_PASSWORD_ENTRY)
+        .map_err(|err| format!("Failed to open secure storage for the proxy password: {}", err))
+}
+
+fn read_proxy_password() -> Option<String> {
+    proxy_password_entry()
+        .ok()?
+        .get_password()
+        .ok()
+        .filter(|p| !p.is_empty())
+}
+
+/// Percent-encode a URL userinfo component (RFC 3986 unreserved kept as-is).
+fn encode_userinfo(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{:02X}", b));
+        }
+    }
+    out
+}
+
+/// Normalise the URL and validate it. Returns (scheme, host_and_port).
+fn parse_proxy_url(raw: &str) -> Result<(String, String), String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("Enter the proxy address, for example http://10.0.0.1:3128".into());
+    }
+    let (scheme, rest) = match raw.split_once("://") {
+        Some((s, r)) => (s.to_ascii_lowercase(), r),
+        None => ("http".to_string(), raw),
+    };
+    if !matches!(scheme.as_str(), "http" | "https" | "socks5" | "socks5h") {
+        return Err(format!("Unsupported proxy scheme: {}", scheme));
+    }
+    // Credentials belong in the username/password fields, not the address.
+    let host = rest.trim_end_matches('/');
+    if host.is_empty() || host.contains('@') || host.contains('/') || host.contains(char::is_whitespace) {
+        return Err("The proxy address should look like host:port (put the username and password in their own fields).".into());
+    }
+    Ok((scheme, host.to_string()))
+}
+
+/// Build (proxy_url, no_proxy) from a config, or None when disabled.
+fn proxy_env_values(cfg: &ProxyConfig, password: Option<&str>) -> Option<(String, String)> {
+    if !cfg.enabled {
+        return None;
+    }
+    let (scheme, host) = parse_proxy_url(&cfg.url).ok()?;
+    let user = cfg.username.trim();
+    let auth = if user.is_empty() {
+        String::new()
+    } else {
+        match password {
+            Some(p) if !p.is_empty() => format!("{}:{}@", encode_userinfo(user), encode_userinfo(p)),
+            _ => format!("{}@", encode_userinfo(user)),
+        }
+    };
+    let mut bypass: Vec<String> = PROXY_ALWAYS_BYPASS.iter().map(|s| s.to_string()).collect();
+    for h in cfg.no_proxy.split([',', ';', ' ']) {
+        let h = h.trim();
+        if !h.is_empty() && !bypass.iter().any(|b| b.eq_ignore_ascii_case(h)) {
+            bypass.push(h.to_string());
+        }
+    }
+    Some((format!("{}://{}{}", scheme, auth, host), bypass.join(",")))
+}
+
+/// Apply the saved proxy to this process's environment. Called once at the
+/// top of `run()`, before any thread or child process exists.
+fn apply_proxy_env_at_launch() {
+    let cfg = read_proxy_config();
+    if !cfg.enabled {
+        return;
+    }
+    let password = read_proxy_password();
+    if let Some((proxy, no_proxy)) = proxy_env_values(&cfg, password.as_deref()) {
+        for key in ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"] {
+            std::env::set_var(key, &proxy);
+        }
+        for key in ["NO_PROXY", "no_proxy"] {
+            std::env::set_var(key, &no_proxy);
+        }
+    }
+}
+
+#[tauri::command]
+async fn get_proxy_settings() -> Result<ProxyStatus, String> {
+    let cfg = read_proxy_config();
+    Ok(ProxyStatus {
+        enabled: cfg.enabled,
+        url: cfg.url,
+        username: cfg.username,
+        no_proxy: cfg.no_proxy,
+        has_password: read_proxy_password().is_some(),
+    })
+}
+
+/// Save proxy settings. `password`: None keeps the stored one, Some("")
+/// removes it. Takes effect when the app is restarted.
+#[tauri::command]
+async fn save_proxy_settings(
+    enabled: bool,
+    url: String,
+    username: String,
+    no_proxy: String,
+    password: Option<String>,
+) -> Result<(), String> {
+    let cfg = ProxyConfig {
+        enabled,
+        url: url.trim().to_string(),
+        username: username.trim().to_string(),
+        no_proxy: no_proxy.trim().to_string(),
+    };
+    if cfg.enabled {
+        parse_proxy_url(&cfg.url)?;
+    }
+    if let Some(p) = password {
+        let entry = proxy_password_entry()?;
+        if p.is_empty() {
+            match entry.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(err) => return Err(format!("Failed to remove the proxy password: {}", err)),
+            }
+        } else {
+            entry
+                .set_password(&p)
+                .map_err(|err| format!("Failed to store the proxy password: {}", err))?;
+        }
+    }
+    let path = proxy_config_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("Failed to create {}: {}", dir.display(), e))?;
+    }
+    let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| format!("Failed to save proxy settings: {}", e))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    apply_proxy_env_at_launch();
     let backend: SharedBackend = Arc::new(Mutex::new(BackendManager::default()));
     let configured_at_launch = match read_configured_inference_config() {
         Some(cfg) if cfg.confirmed => {
@@ -3437,6 +3630,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_proxy_settings,
+            save_proxy_settings,
             print_page,
             get_setup_status,
             get_api_base,
@@ -4461,5 +4656,48 @@ mod tests {
                 std::env::remove_var("APPIMAGE");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod proxy_tests {
+    use super::{encode_userinfo, parse_proxy_url, proxy_env_values, ProxyConfig};
+
+    fn cfg(url: &str, user: &str, no_proxy: &str) -> ProxyConfig {
+        ProxyConfig { enabled: true, url: url.into(), username: user.into(), no_proxy: no_proxy.into() }
+    }
+
+    #[test]
+    fn disabled_proxy_sets_nothing() {
+        let mut c = cfg("10.0.0.1:3128", "", "");
+        c.enabled = false;
+        assert_eq!(proxy_env_values(&c, None), None);
+    }
+
+    #[test]
+    fn plain_address_defaults_to_http_and_bypasses_loopback() {
+        let (p, n) = proxy_env_values(&cfg("10.0.0.1:3128", "", ""), None).unwrap();
+        assert_eq!(p, "http://10.0.0.1:3128");
+        assert_eq!(n, "localhost,127.0.0.1,::1");
+    }
+
+    #[test]
+    fn credentials_are_percent_encoded() {
+        let (p, _) = proxy_env_values(&cfg("http://proxy:8080/", "dom\\user", ""), Some("p@ss:w/rd")).unwrap();
+        assert_eq!(p, "http://dom%5Cuser:p%40ss%3Aw%2Frd@proxy:8080");
+    }
+
+    #[test]
+    fn extra_bypass_hosts_are_appended_once() {
+        let (_, n) = proxy_env_values(&cfg("proxy:8080", "", "intranet.local, 127.0.0.1;10.*"), None).unwrap();
+        assert_eq!(n, "localhost,127.0.0.1,::1,intranet.local,10.*");
+    }
+
+    #[test]
+    fn rejects_bad_addresses() {
+        assert!(parse_proxy_url("").is_err());
+        assert!(parse_proxy_url("ftp://proxy:21").is_err());
+        assert!(parse_proxy_url("http://user:pw@proxy:8080").is_err());
+        assert_eq!(encode_userinfo("a-b_c.d~"), "a-b_c.d~");
     }
 }
