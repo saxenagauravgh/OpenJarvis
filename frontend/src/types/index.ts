@@ -200,7 +200,7 @@ export interface ChatMessage {
 }
 
 export interface SettingAction {
-  setting: 'theme' | 'font_size' | 'voice_speed' | 'model';
+  setting: 'theme' | 'font_size' | 'voice_speed' | 'voice_detail' | 'model';
   value: string;
   status: 'proposed' | 'applied' | 'dismissed';
   /** What the setting was before it was applied, for Undo. */
@@ -276,4 +276,71 @@ export interface LogEntry {
   level: 'info' | 'warn' | 'error';
   category: 'server' | 'model' | 'chat' | 'tool';
   message: string;
+}
+
+// ── Assistants ──────────────────────────────────────────────────────
+
+export type AssistantLanguage = 'en' | 'hi' | 'hinglish';
+
+export interface AssistantFeatures {
+  web_search: boolean;
+  study_material: boolean;
+  subject_notes: boolean;
+  expert_team: boolean;
+}
+
+export interface AssistantSummary {
+  id: string;
+  name: string;
+  description: string;
+  builtin: boolean;
+  languages: AssistantLanguage[];
+  features: AssistantFeatures;
+  version: number;
+}
+
+export interface AssistantTest {
+  prompt: string;
+  must_include: string[];
+  must_avoid: string[];
+}
+
+export interface AssistantDetail extends AssistantSummary {
+  soul: string;
+  starters: string[];
+  tests: AssistantTest[];
+  history: { version: number }[];
+}
+
+export interface AssistantDraft {
+  name: string;
+  description: string;
+  soul: string;
+  languages: AssistantLanguage[];
+  features: { web_search: boolean };
+  starters: string[];
+  tests: AssistantTest[];
+  /** Things from the request that the draft left out, in plain sentences. */
+  refused?: string[];
+}
+
+export interface AssistantAnswers {
+  exam?: string;
+  hours_per_day?: string;
+  weak_topics?: string;
+}
+
+export interface AssistantCheck {
+  label: string;
+  passed: boolean;
+  /** false when the check could not be graded; passed is then not meaningful. */
+  graded?: boolean;
+  reason?: string;
+}
+
+export interface AssistantTestResult {
+  prompt: string;
+  answer: string;
+  checks: AssistantCheck[];
+  passed: boolean;
 }

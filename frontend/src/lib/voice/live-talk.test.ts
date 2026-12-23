@@ -232,6 +232,8 @@ describe('a live session', () => {
         adultConfirmed: true,
         history: [{ role: 'user', text: 'Earlier' }],
         webSearch: 'auto',
+        assistant: 'jee-tutor',
+        detail: 'full',
       },
     ]);
   });
@@ -242,6 +244,14 @@ describe('a live session', () => {
     const { socket } = await begin();
     socket().open();
     expect(socket().sent[0].webSearch).toBe('off');
+  });
+
+  it('asks for one step at a time when that is chosen', async () => {
+    const { useAppStore } = await import('../store');
+    useAppStore.getState().updateSettings({ voiceDetail: 'step' });
+    const { socket } = await begin();
+    socket().open();
+    expect(socket().sent[0].detail).toBe('step');
   });
 
   it('saves a search and its sources on the answer', async () => {
@@ -295,6 +305,15 @@ describe('a live session', () => {
     expect(conversations).toHaveLength(1);
     expect(conversations[0].title).toBe('What is g?');
     expect(store.getState().streamState.isStreaming).toBe(false);
+  });
+
+  it('tells the session about files attached in the chat', async () => {
+    const { talk, socket } = await begin();
+    expect(talk.sendFiles(['abcdef123456'])).toBe(false);
+    socket().ready();
+    expect(talk.sendFiles([])).toBe(false);
+    expect(talk.sendFiles(['abcdef123456'])).toBe(true);
+    expect(last(socket().sent)).toEqual({ type: 'attach', ids: ['abcdef123456'] });
   });
 
   it('keeps a silenced reply silent until the next one', async () => {

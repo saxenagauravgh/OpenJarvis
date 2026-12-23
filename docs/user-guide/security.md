@@ -60,6 +60,13 @@ The security module has four independently usable components:
 
 ---
 
+## Local server hardening
+
+The API server checks the API key, the `Host` header and the browser `Origin`
+on every request, refuses confirmation-gated tools in background agents and
+blocks host coding agents by default. See
+[Authentication and network safety](../deployment/api-server.md#authentication-and-network-safety).
+
 ## Capability policies and runtime identities
 
 Capability checks restrict tool dispatch and direct agent operations. Built-in

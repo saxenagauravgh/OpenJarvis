@@ -15,7 +15,7 @@ import {
   indexMemoryPath,
 } from '../lib/api';
 import type { ChannelBinding, ManagedAgent, MemoryStats, MemorySearchResult } from '../lib/api';
-import { getBase, isTauri, authHeaders } from '../lib/api';
+import { getBase, isTauri, authHeaders, isLocalAuthFailure, LOCAL_LOCKED_MESSAGE } from '../lib/api';
 import {
   Database, MessageSquare, Loader2, Brain, Search, FolderOpen, FileText,
   Mail, Hash, MessageCircle, CalendarDays, Contact, StickyNote, BookText,
@@ -341,6 +341,7 @@ function UploadForm({ onDone }: { onDone?: () => void }) {
         body: JSON.stringify({ title: title.trim(), content }),
       });
       if (!res.ok) {
+        if (isLocalAuthFailure(res.status)) throw new Error(LOCAL_LOCKED_MESSAGE);
         const err = await res.json().catch(() => ({ detail: res.statusText }));
         throw new Error(err.detail || `Upload failed: ${res.status}`);
       }
@@ -375,6 +376,7 @@ function UploadForm({ onDone }: { onDone?: () => void }) {
         body: formData,
       });
       if (!res.ok) {
+        if (isLocalAuthFailure(res.status)) throw new Error(LOCAL_LOCKED_MESSAGE);
         const err = await res.json().catch(() => ({ detail: res.statusText }));
         throw new Error(err.detail || `Upload failed: ${res.status}`);
       }

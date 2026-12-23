@@ -88,6 +88,15 @@ class AgentSpawnTool(BaseTool):
                 success=False,
             )
 
+        from openjarvis.agents._policy import host_agent_blocked, host_agent_message
+
+        if host_agent_blocked(str(agent_type)):
+            return ToolResult(
+                tool_name="agent_spawn",
+                content=host_agent_message(str(agent_type)),
+                success=False,
+            )
+
         agent_id = params.get("agent_id") or uuid.uuid4().hex[:12]
         query = params.get("query", "")
         tools = params.get("tools", "")

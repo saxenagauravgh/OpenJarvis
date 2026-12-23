@@ -108,6 +108,13 @@ def _db_locked(func):
     return wrapped
 
 
+def _refuse_host_agent(agent_type: Any) -> None:
+    from openjarvis.agents._policy import host_agent_blocked, host_agent_message
+
+    if host_agent_blocked(str(agent_type)):
+        raise ValueError(host_agent_message(str(agent_type)))
+
+
 class AgentManager:
     """Persistent agent lifecycle manager with SQLite backing."""
 
@@ -203,6 +210,7 @@ class AgentManager:
         agent_type: str = "monitor_operative",
         config: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
+        _refuse_host_agent(agent_type)
         agent_id = uuid.uuid4().hex[:12]
         now = time.time()
         config = dict(config or {})
@@ -235,6 +243,8 @@ class AgentManager:
 
     @_db_locked
     def update_agent(self, agent_id: str, **kwargs: Any) -> Dict[str, Any]:
+        if kwargs.get("agent_type") is not None:
+            _refuse_host_agent(kwargs["agent_type"])
         sets: List[str] = []
         vals: List[Any] = []
         for key in ("name", "agent_type", "status", "current_activity"):

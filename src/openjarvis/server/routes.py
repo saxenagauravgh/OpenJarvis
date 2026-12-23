@@ -10,7 +10,7 @@ import weakref
 from dataclasses import replace
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
 from openjarvis.core.paths import get_config_dir
@@ -1498,12 +1498,26 @@ async def server_info(request: Request):
 
 
 @router.get("/health")
-async def health(request: Request):
-    """Health check endpoint."""
+async def health(request: Request, response: Response):
+    """Health check endpoint.
+
+    When an API key is configured the response carries
+    ``X-OpenJarvis-Proof``: hex HMAC-SHA256 of ``openjarvis-health-v1`` keyed
+    with the server key, so a client that knows the key can tell this server
+    from an unrelated process squatting on the port.
+    """
     engine = request.app.state.engine
     healthy = engine.health()
     if not healthy:
         raise HTTPException(status_code=503, detail="Engine unhealthy")
+    key = getattr(request.app.state, "api_key", "") or ""
+    if key:
+        import hashlib
+        import hmac
+
+        response.headers["X-OpenJarvis-Proof"] = hmac.new(
+            key.encode("utf-8"), b"openjarvis-health-v1", hashlib.sha256
+        ).hexdigest()
     return {"status": "ok"}
 
 

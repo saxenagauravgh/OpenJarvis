@@ -63,6 +63,7 @@ class FileWriteTool(BaseTool):
                 "required": ["path", "content"],
             },
             category="filesystem",
+            requires_confirmation=True,
             required_capabilities=["file:write"],
         )
 

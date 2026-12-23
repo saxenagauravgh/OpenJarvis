@@ -26,6 +26,19 @@ describe('request fields from settings', () => {
     expect(requestOptions(tutorChoices(current), current).team).toBe(true);
   });
 
+  it('ignores the Web, Deep and team pills when the assistant forbids them', () => {
+    const current = { ...settings, webAlways: true, webDeep: true, expertTeam: true };
+    const choices = { web: true, deep: true, team: true };
+    expect(requestOptions(choices, current, { webPills: false, expertTeam: false })).toEqual({
+      webSearch: 'auto',
+      team: false,
+    });
+    expect(requestOptions(choices, current, { webPills: true, expertTeam: false })).toEqual({
+      webSearch: 'deep',
+      team: false,
+    });
+  });
+
   it('lets live voice search only when the switch is on', () => {
     expect(liveWebSearch({ ...settings, webAlways: true })).toBe('auto');
     expect(liveWebSearch({ ...settings, webSearchEnabled: false })).toBe('off');

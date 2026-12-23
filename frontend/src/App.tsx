@@ -6,6 +6,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { GetStartedPage } from './pages/GetStartedPage';
 import { AgentsPage } from './pages/AgentsPage';
+import { AssistantsPage } from './pages/AssistantsPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
 import { LogsPage } from './pages/LogsPage';
 import { CommandPalette } from './components/CommandPalette';
@@ -93,6 +94,13 @@ export default function App() {
     fetchServerInfo().then(setServerInfo).catch(() => {});
   }, [setupDone, setServerInfo]);
 
+  // The server owns the assistant list and which one is active.
+  const refreshAssistants = useAppStore((s) => s.refreshAssistants);
+  useEffect(() => {
+    if (!setupDone) return;
+    void refreshAssistants();
+  }, [setupDone, refreshAssistants]);
+
   // Poll savings
   useEffect(() => {
     const refresh = () =>
@@ -171,6 +179,7 @@ export default function App() {
           <Route path="settings" element={<SettingsPage />} />
           <Route path="get-started" element={<GetStartedPage />} />
           <Route path="data-sources" element={<DataSourcesPage />} />
+          <Route path="assistants" element={<AssistantsPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="logs" element={<LogsPage />} />
         </Route>

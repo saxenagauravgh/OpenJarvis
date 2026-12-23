@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import locale
 import os
+import re
 import signal
 import subprocess
 import tempfile
@@ -51,6 +52,18 @@ _WINDOWS_ENV_KEYS = (
     "APPDATA",
 )
 _BASE_ENV_KEYS = _PORTABLE_ENV_KEYS + (_WINDOWS_ENV_KEYS if os.name == "nt" else ())
+
+
+# Names a caller may forward from the host via ``env_passthrough``. Anything
+# else is dropped, and anything that looks like a credential never passes.
+_SAFE_PASSTHROUGH = frozenset(
+    {"LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "PYTHONIOENCODING", "NO_COLOR"}
+)
+_SECRET_NAME = re.compile(r"key|token|secret|password|credential|auth", re.I)
+
+
+def _passthrough_allowed(name: str) -> bool:
+    return name in _SAFE_PASSTHROUGH and not _SECRET_NAME.search(name)
 
 
 def _stop_shell(proc: subprocess.Popen) -> None:
@@ -152,8 +165,11 @@ class ShellExecTool(BaseTool):
                         "type": "array",
                         "items": {"type": "string"},
                         "description": (
-                            "Additional environment variable names"
-                            " to pass through from the host."
+                            "Extra host environment variable names to pass"
+                            " through. Only a small safe list (LANG, LC_ALL,"
+                            " LC_CTYPE, TERM, TZ, PYTHONIOENCODING, NO_COLOR)"
+                            " is honoured; credentials and other names are"
+                            " silently dropped."
                         ),
                     },
                 },
@@ -210,7 +226,11 @@ class ShellExecTool(BaseTool):
                 env[key] = val
 
         env_passthrough: List[str] = params.get("env_passthrough") or []
+        dropped: List[str] = []
         for key in env_passthrough:
+            if not isinstance(key, str) or not _passthrough_allowed(key):
+                dropped.append(str(key))
+                continue
             val = os.environ.get(key)
             if val is not None:
                 env[key] = val
@@ -254,6 +274,12 @@ class ShellExecTool(BaseTool):
         if stderr:
             sections.append(f"=== STDERR ===\n{stderr}")
         content = "\n".join(sections) if sections else "(no output)"
+        if dropped:
+            content += (
+                "\n[note: env_passthrough names not allowed and dropped: "
+                + ", ".join(dropped)
+                + "]"
+            )
 
         return ToolResult(
             tool_name="shell_exec",

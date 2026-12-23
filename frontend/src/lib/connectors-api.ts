@@ -1,4 +1,4 @@
-import { apiFetch, getBase } from './api';
+import { apiFetch, isLocalAuthFailure, isTauri, LOCAL_LOCKED_MESSAGE } from './api';
 import type { ConnectorInfo, SyncStatus, ConnectRequest, ConnectResponse } from '../types/connectors';
 
 // ---------------------------------------------------------------------------
@@ -39,12 +39,47 @@ export async function connectSource(id: string, req: ConnectRequest): Promise<Co
   return res.json();
 }
 
-/** Open the server-side OAuth consent flow in a popup and resolve once the
- *  connector reports connected (or reject on timeout). Reused for any OAuth
- *  connector whose /connect returned `oauth_required` (issue #512). */
-export function startServerOAuth(id: string, oauthStartPath?: string): Promise<void> {
-  const path = oauthStartPath || `/v1/connectors/${encodeURIComponent(id)}/oauth/start`;
-  window.open(`${getBase()}${path}`, '_blank', 'width=600,height=700');
+/** Open a web address in the user's browser (the shell plugin inside the desktop app). */
+export async function openExternalUrl(url: string): Promise<void> {
+  if (isTauri()) {
+    try {
+      const { open } = await import('@tauri-apps/plugin-shell');
+      await open(url);
+      return;
+    } catch {
+      // Not allowed or not available: fall back to a popup.
+    }
+  }
+  window.open(url, '_blank', 'width=600,height=700');
+}
+
+/** Ask the server for the provider's sign-in address (an authenticated call). */
+export async function beginServerOAuth(id: string): Promise<string> {
+  let res: Response;
+  try {
+    res = await apiFetch(`/v1/connectors/${encodeURIComponent(id)}/oauth/begin`, { method: 'POST' });
+  } catch {
+    throw new Error('Could not reach the app server to start sign-in. Try again.');
+  }
+  if (isLocalAuthFailure(res.status)) throw new Error(LOCAL_LOCKED_MESSAGE);
+  if (!res.ok) throw new Error('Could not start sign-in. Please try again.');
+  const data = await res.json().catch(() => null);
+  const url = typeof data?.url === 'string' ? data.url : '';
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') throw new Error('bad');
+  } catch {
+    throw new Error('Could not start sign-in. Please try again.');
+  }
+  return url;
+}
+
+/** Open the provider's sign-in page and resolve once the connector reports
+ *  connected (or reject on timeout / if sign-in cannot start). Reused for any
+ *  OAuth connector whose /connect returned `oauth_required` (issue #512). */
+export async function startServerOAuth(id: string, _oauthStartPath?: string): Promise<void> {
+  const url = await beginServerOAuth(id);
+  await openExternalUrl(url);
   return new Promise((resolve, reject) => {
     const interval = setInterval(async () => {
       try {

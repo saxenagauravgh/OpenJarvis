@@ -92,6 +92,7 @@ describe('sendTutorMessage', () => {
       adultConfirmed: true,
       webSearch: 'auto',
       team: false,
+      assistant: 'jee-tutor',
     });
     expect(messages()).toHaveLength(2);
     expect(messages()[1]).toMatchObject({

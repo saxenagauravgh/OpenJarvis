@@ -21,6 +21,7 @@ export interface LiveTalkHandlers {
 
 export interface LiveTalk {
   sendText: (text: string) => boolean;
+  sendFiles: (ids: string[]) => boolean;
   flush: () => void;
   stop: () => void;
 }
@@ -101,7 +102,13 @@ export function startLiveTalk(handlers: LiveTalkHandlers): LiveTalk {
     app.conversations.find((c) => c.id === conversationId)?.messages ?? [],
   );
   const session = startLiveSession(
-    { history, adultConfirmed: app.adultConfirmed, webSearch: liveWebSearch(app.settings) },
+    {
+      history,
+      adultConfirmed: app.adultConfirmed,
+      webSearch: liveWebSearch(app.settings),
+      assistant: app.activeAssistantId,
+      detail: app.settings.voiceDetail,
+    },
     {
       onStatus: handlers.onStatus,
       onMessage: (message) => {
@@ -126,6 +133,7 @@ export function startLiveTalk(handlers: LiveTalkHandlers): LiveTalk {
       apply({ type: 'typed', text });
       return true;
     },
+    sendFiles: session.sendFiles,
     flush: session.flush,
     stop: session.stop,
   };

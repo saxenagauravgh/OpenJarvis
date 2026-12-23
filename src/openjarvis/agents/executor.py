@@ -147,8 +147,11 @@ class AgentExecutor:
         tools: list[str] | None = None,
     ) -> Any:
         """Run a one-shot agent turn with no lifecycle tracking."""
+        from openjarvis.agents._policy import host_agent_blocked, host_agent_message
         from openjarvis.core.registry import AgentRegistry
 
+        if host_agent_blocked(agent_type):
+            raise FatalError(host_agent_message(agent_type))
         agent_cls = AgentRegistry.get(agent_type)
         engine = (
             getattr(self._system, "engine", None)
@@ -369,6 +372,10 @@ class AgentExecutor:
         from openjarvis.agents import AgentRegistry
 
         agent_type = agent.get("agent_type", "monitor_operative")
+        from openjarvis.agents._policy import host_agent_blocked, host_agent_message
+
+        if host_agent_blocked(agent_type):
+            raise FatalError(host_agent_message(agent_type))
         agent_cls = AgentRegistry.get(agent_type)
         if agent_cls is None:
             raise FatalError(f"Unknown agent type: {agent_type}")

@@ -6,6 +6,7 @@ import type { SettingAction } from '../types';
 const CHOICES: Record<string, readonly string[]> = {
   theme: ['light', 'dark', 'system', 'hud'],
   font_size: ['small', 'default', 'large'],
+  voice_detail: ['full', 'step'],
   model: ['gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'qwen2.5:3b'],
 };
 
@@ -13,6 +14,7 @@ const LABELS: Record<SettingAction['setting'], string> = {
   theme: 'Theme',
   font_size: 'Text size',
   voice_speed: 'Speaking speed',
+  voice_detail: 'Talk answers',
   model: 'AI model',
 };
 
@@ -37,6 +39,7 @@ function read(setting: SettingAction['setting']): string {
   if (setting === 'theme') return settings.theme;
   if (setting === 'font_size') return settings.fontSize;
   if (setting === 'voice_speed') return String(settings.voiceSpeed);
+  if (setting === 'voice_detail') return settings.voiceDetail;
   return selectedModel;
 }
 
@@ -48,6 +51,8 @@ function write(setting: SettingAction['setting'], value: string): void {
     store.updateSettings({ fontSize: value as typeof store.settings.fontSize });
   } else if (setting === 'voice_speed') {
     store.updateSettings({ voiceSpeed: Number(value) });
+  } else if (setting === 'voice_detail') {
+    store.updateSettings({ voiceDetail: value === 'step' ? 'step' : 'full' });
   } else {
     store.setSelectedModel(value);
   }

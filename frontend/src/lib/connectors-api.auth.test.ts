@@ -154,12 +154,13 @@ describe('connectors-api sends the Bearer auth header', () => {
     expect(authHeaderSent()).toBe('Bearer sk-local-123');
   });
 
-  it('OAuth polling waits for a real connected state before resolving', async () => {
+  it('OAuth asks the server for the sign-in address (authenticated) and opens it', async () => {
     vi.useFakeTimers();
     const open = vi.fn();
     vi.stubGlobal('window', { open });
     try {
       fetchMock
+        .mockResolvedValueOnce(okJson({ url: 'https://accounts.example.com/auth?x=1' }))
         .mockResolvedValueOnce(okJson({ connected: false }))
         .mockResolvedValueOnce(okJson({ connected: true }));
       const { startServerOAuth } = await freshConnectorsApi();
@@ -174,10 +175,45 @@ describe('connectors-api sends the Bearer auth header', () => {
       await flow;
 
       expect(resolved).toBe(true);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const [beginUrl, beginInit] = fetchMock.mock.calls[0];
+      expect(String(beginUrl)).toContain('/v1/connectors/spotify/oauth/begin');
+      expect((beginInit as RequestInit).method).toBe('POST');
+      expect(((beginInit as RequestInit).headers as Record<string, string>).Authorization).toBe(
+        'Bearer sk-local-123',
+      );
       expect(open).toHaveBeenCalledOnce();
+      expect(open.mock.calls[0][0]).toBe('https://accounts.example.com/auth?x=1');
     } finally {
       vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('OAuth rejects http:// URLs and opens nothing', async () => {
+    const open = vi.fn();
+    vi.stubGlobal('window', { open });
+    try {
+      fetchMock.mockResolvedValueOnce(okJson({ url: 'http://example.com/auth' }));
+      const { startServerOAuth } = await freshConnectorsApi();
+      await expect(startServerOAuth('spotify')).rejects.toThrow('Could not start sign-in');
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('OAuth shows a plain error and opens nothing when begin fails', async () => {
+    const open = vi.fn();
+    vi.stubGlobal('window', { open });
+    try {
+      fetchMock.mockResolvedValueOnce(new Response('no', { status: 500 }));
+      const { startServerOAuth } = await freshConnectorsApi();
+      await expect(startServerOAuth('spotify')).rejects.toThrow('Could not start sign-in');
+      expect(open).not.toHaveBeenCalled();
+      fetchMock.mockResolvedValueOnce(okJson({ url: 'javascript:alert(1)' }));
+      await expect(startServerOAuth('spotify')).rejects.toThrow('Could not start sign-in');
+      expect(open).not.toHaveBeenCalled();
+    } finally {
       vi.unstubAllGlobals();
     }
   });

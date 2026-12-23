@@ -2,7 +2,8 @@
 
 Client to server: first a JSON text frame ``{"type": "start", "v": 1,
 "adultConfirmed": true, "history": [{"role": "user"|"assistant", "text"}],
-"webSearch"?: "off"}``,
+"webSearch"?: "off", "assistant"?: "<assistant id>",
+"detail"?: "full"|"step"}``,
 then binary frames of 16 kHz mono PCM16LE, ``{"type": "text", "text"}`` and
 ``{"type": "stop"}``.
 
@@ -37,10 +38,9 @@ from typing import Any, Optional
 from fastapi import APIRouter, WebSocket
 
 from openjarvis.engine import google_common
-from openjarvis.server import live_session
+from openjarvis.server import assistants, live_session
 from openjarvis.server.auth_middleware import authenticate_websocket
 from openjarvis.server.origin import connection_origin_allowed
-from openjarvis.server.routes import _ensure_identity_prompt
 
 logger = logging.getLogger("openjarvis.server.voice")
 
@@ -55,6 +55,9 @@ _AGE_UNCONFIRMED = google_common.ErrorInfo(
     "age_unconfirmed",
     "Please confirm that you are 18 or older to use the tutor.",
     False,
+)
+_UNKNOWN_ASSISTANT = google_common.ErrorInfo(
+    "unknown_assistant", "That assistant does not exist.", False
 )
 _BAD_START = google_common.ErrorInfo(
     "internal",
@@ -93,10 +96,14 @@ def _history(items: Any) -> list[live_session.Turn]:
     return turns
 
 
-def _persona(config: Any) -> str:
+def _detail(value: Any) -> str:
+    """``full`` (the default) or ``step``; anything else means ``full``."""
+    return value if value in live_session.DETAILS else live_session.DETAIL_FULL
+
+
+def _persona(config: Any, assistant: Optional[assistants.Assistant] = None) -> str:
     """The same server persona that tutor chat uses."""
-    messages = _ensure_identity_prompt([], config)
-    return messages[0].text if messages else ""
+    return assistants.persona_prompt(assistant or assistants.BUILTIN, config)
 
 
 async def _refuse(
@@ -138,17 +145,36 @@ async def live_voice(websocket: WebSocket) -> None:
         await _refuse(websocket, _AGE_UNCONFIRMED, 1008)
         return
 
+    requested = start.get("assistant")
+    try:
+        if requested is not None and not isinstance(requested, str):
+            raise assistants.AssistantError(404, "unknown_assistant", "")
+        assistant = await asyncio.to_thread(assistants.get, requested)
+    except assistants.AssistantError:
+        await _refuse(websocket, _UNKNOWN_ASSISTANT, 1008)
+        return
+    except Exception as exc:  # noqa: BLE001 - a damaged assistant never crashes
+        google_common.log_failure(logger, "Could not load the assistant", exc)
+        await _refuse(websocket, google_common.error_info("internal"), 1011)
+        return
+
     try:
         if not await asyncio.to_thread(google_common.load_api_key):
             await _refuse(websocket, google_common.error_info("no_key"), 1000)
             return
-        persona = await asyncio.to_thread(_persona, getattr(state, "config", None))
+        persona = await asyncio.to_thread(
+            _persona, getattr(state, "config", None), assistant
+        )
         bridge = live_session.LiveBridge(
             websocket,
             getattr(state, "live_connect", None) or live_session.gemini_connect,
             persona=persona,
             history=_history(start.get("history")),
-            web_search=start.get("webSearch") != "off",
+            web_search=start.get("webSearch") != "off"
+            and assistant.feature("web_search"),
+            tutor=assistant.tutor,
+            languages=assistant.languages,
+            detail=_detail(start.get("detail")),
         )
     except Exception as exc:
         google_common.log_failure(logger, "Could not start a voice session", exc)

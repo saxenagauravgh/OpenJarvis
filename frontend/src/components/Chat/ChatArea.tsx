@@ -1,9 +1,11 @@
-import { useRef, useEffect, useState, useCallback } from 'react';
+import { Fragment, useRef, useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router';
 import { MessageBubble } from './MessageBubble';
 import { InputArea } from './InputArea';
 import { StreamingDots } from './StreamingDots';
-import { useAppStore } from '../../lib/store';
+import { selectActiveAssistant, useAppStore } from '../../lib/store';
+import { AssistantSwitcher } from '../Assistants/AssistantSwitcher';
+import { assistantName, capabilities } from '../../lib/assistants';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
 import { isSpeakableReply } from '../../lib/chat/history';
@@ -27,6 +29,10 @@ export function ChatArea() {
   const systemPanelOpen = useAppStore((s) => s.systemPanelOpen);
   const developerMode = useAppStore((s) => s.settings.developerMode);
   const toggleSystemPanel = useAppStore((s) => s.toggleSystemPanel);
+  const activeAssistant = useAppStore(selectActiveAssistant);
+  const switchNotes = useAppStore((s) => (s.activeId ? s.assistantSwitchNotes[s.activeId] : undefined));
+  const caps = capabilities(activeAssistant);
+  const isTutor = !activeAssistant || activeAssistant.builtin;
   const navigate = useNavigate();
   const listRef = useRef<HTMLDivElement>(null);
   const shouldAutoScroll = useRef(true);
@@ -207,7 +213,9 @@ export function ChatArea() {
   return (
     <div className="flex flex-col h-full">
       {/* Toggle bar */}
-      <div className="flex items-center justify-end px-3 py-1.5 shrink-0">
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 shrink-0">
+        <AssistantSwitcher />
+        <div className="flex items-center gap-1">
         {!isEmpty && !isCurrentChatStreaming && (
           <button
             type="button"
@@ -239,6 +247,7 @@ export function ChatArea() {
           <PanelIcon size={16} />
         </button>
         )}
+        </div>
       </div>
 
       {/* Data sources banner */}
@@ -287,12 +296,14 @@ export function ChatArea() {
               {getGreeting()}
             </h2>
             <p className="text-sm text-center max-w-sm mb-6" style={{ color: 'var(--color-text-secondary)' }}>
-              Your JEE Physics, Chemistry and Maths tutor, for adults (18+). Type a question
-              or attach a photo of one.
+              {isTutor
+                ? 'Your JEE Physics, Chemistry and Maths tutor, for adults (18+). Type a question or attach a photo of one.'
+                : `${assistantName(activeAssistant)}: ${activeAssistant?.description || 'your assistant'} (adults, 18+). Type a message to start.`}
             </p>
 
             {/* Quick action hints */}
             <div className="flex gap-3">
+              {caps.studyMaterial && (
               <button
                 onClick={() => navigate('/data-sources')}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs cursor-pointer transition-colors"
@@ -307,6 +318,7 @@ export function ChatArea() {
                 <Database size={14} style={{ color: 'var(--color-accent)' }} />
                 {developerMode ? 'Connect Data Sources' : 'Add study material'}
               </button>
+              )}
               {developerMode && (
               <button
                 onClick={() => { navigate('/data-sources'); setTimeout(() => window.dispatchEvent(new CustomEvent('switch-tab', { detail: 'messaging' })), 100); }}
@@ -333,13 +345,27 @@ export function ChatArea() {
               // Only the latest reply can be retried or continued.
               const canAct = isLastAssistant && !streamState.isStreaming && !msg.isResearch;
               return (
-                <MessageBubble
-                  key={msg.id}
-                  message={msg}
-                  isLive={isLastAssistant && isCurrentChatStreaming}
-                  onRetry={canAct ? handleRetry : undefined}
-                  onContinue={canAct ? handleContinue : undefined}
-                />
+                <Fragment key={msg.id}>
+                  <MessageBubble
+                    message={msg}
+                    isLive={isLastAssistant && isCurrentChatStreaming}
+                    onRetry={canAct ? handleRetry : undefined}
+                    onContinue={canAct ? handleContinue : undefined}
+                  />
+                  {switchNotes
+                    ?.filter((n) => n.afterMessageId === msg.id)
+                    .map((n, k) => (
+                      <p
+                        key={k}
+                        role="status"
+                        data-testid="assistant-switch-note"
+                        className="text-center text-xs my-3"
+                        style={{ color: 'var(--color-text-tertiary)' }}
+                      >
+                        Now chatting with {n.name}
+                      </p>
+                    ))}
+                </Fragment>
               );
             })}
             {(() => {

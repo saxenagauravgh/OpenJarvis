@@ -283,12 +283,42 @@ class TestAskAgentOption:
 
         result = runner.invoke(
             cli,
-            ["ask", "--agent", "confirming_agent", "Hello"],
+            ["ask", "--yes", "--agent", "confirming_agent", "Hello"],
         )
 
         assert result.exit_code == 0
         assert "executed!" in result.output
         agent_setup.engine.generate.assert_not_called()
+
+    def test_confirmation_refused_without_yes_when_not_a_tty(self, runner, agent_setup):
+        agent_setup.config.tools.enabled = ["dangerous"]
+
+        result = runner.invoke(cli, ["ask", "--agent", "confirming_agent", "Hello"])
+
+        assert "executed!" not in result.output
+        assert "denied" in result.output
+
+    def test_confirm_callback_policy(self, monkeypatch):
+        import sys
+
+        from openjarvis.cli.ask import _make_confirm_callback
+
+        class _Stdin:
+            def __init__(self, tty):
+                self._tty = tty
+
+            def isatty(self):
+                return self._tty
+
+        monkeypatch.setattr(sys, "stdin", _Stdin(False))
+        assert _make_confirm_callback(True)("p") is True  # explicit --yes
+        assert _make_confirm_callback(False)("p") is False  # nobody to ask
+
+        monkeypatch.setattr(sys, "stdin", _Stdin(True))
+        monkeypatch.setattr("click.confirm", lambda *a, **k: True)
+        assert _make_confirm_callback(False)("p") is True
+        monkeypatch.setattr("click.confirm", lambda *a, **k: False)
+        assert _make_confirm_callback(False)("p") is False
 
 
 class TestAskSkillsAndTraces:

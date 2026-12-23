@@ -6,6 +6,7 @@
 import { buildWsProtocols } from '../useAgentEvents';
 import { publishLevel } from '../voice-level';
 import {
+  attachMessage,
   liveVoiceUrl,
   parseServerMessage,
   startMessage,
@@ -48,6 +49,8 @@ export interface LiveSessionCallbacks {
 export interface LiveSession {
   /** False if the server has not been ready yet. */
   sendText: (text: string) => boolean;
+  /** Tell the session about files attached in the chat (by id). */
+  sendFiles: (ids: string[]) => boolean;
   /** Silence the reply being played. */
   flush: () => void;
   stop: () => void;
@@ -74,7 +77,7 @@ const workletUrl = (name: string) =>
  * browser only lets audio start during a user gesture.
  */
 export function startLiveSession(
-  options: { history: LiveHistoryTurn[]; adultConfirmed: boolean; webSearch: 'auto' | 'off' },
+  options: { history: LiveHistoryTurn[]; adultConfirmed: boolean; webSearch: 'auto' | 'off'; assistant?: string; detail?: 'full' | 'step' },
   callbacks: LiveSessionCallbacks,
 ): LiveSession {
   let ended = false;
@@ -236,7 +239,7 @@ export function startLiveSession(
     socket = ws;
     ws.binaryType = 'arraybuffer';
     ws.onopen = () =>
-      ws.send(startMessage(options.history, options.adultConfirmed, options.webSearch));
+      ws.send(startMessage(options.history, options.adultConfirmed, options.webSearch, options.assistant, options.detail));
     ws.onmessage = (event) => {
       if (typeof event.data !== 'string') {
         onAudio(event.data as ArrayBuffer);
@@ -334,6 +337,11 @@ export function startLiveSession(
     sendText: (text) => {
       if (ended || !everReady || socket?.readyState !== OPEN) return false;
       socket.send(textMessage(text));
+      return true;
+    },
+    sendFiles: (ids) => {
+      if (ended || !everReady || socket?.readyState !== OPEN || !ids.length) return false;
+      socket.send(attachMessage(ids));
       return true;
     },
     flush: () => {

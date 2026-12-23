@@ -19,6 +19,15 @@ from openjarvis.server import tutor_settings as ts
             {"setting": "voice_speed", "value": "3"},
             {"setting": "voice_speed", "value": "1.4"},
         ),
+        (
+            {"setting": "voice_detail", "value": "Full"},
+            {"setting": "voice_detail", "value": "full"},
+        ),
+        (
+            {"setting": "voice_detail", "value": "step"},
+            {"setting": "voice_detail", "value": "step"},
+        ),
+        ({"setting": "voice_detail", "value": "everything"}, None),
         ({"setting": "voice_speed", "value": "nan"}, None),
         ({"setting": "voice_speed", "value": "fast"}, None),
         ({"setting": "theme", "value": "pink"}, None),

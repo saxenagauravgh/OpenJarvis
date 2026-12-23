@@ -912,6 +912,21 @@ export function SettingsPage() {
                 />
               </button>
             </SettingRow>
+            <SettingRow
+              label="Talk answers"
+              description="How much Jarvis says aloud at once in Talk. Takes effect the next time you start Talk."
+            >
+              <select
+                aria-label="Talk answers"
+                value={settings.voiceDetail}
+                onChange={(e) => { updateSettings({ voiceDetail: e.target.value === 'step' ? 'step' : 'full' }); showSaved(); }}
+                className="text-xs px-2 py-1 rounded"
+                style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+              >
+                <option value="full">Complete answer</option>
+                <option value="step">One step at a time</option>
+              </select>
+            </SettingRow>
             <SettingRow label="Voice" description="Backend and voice used for spoken replies">
               <div className="flex items-center gap-2">
                 <span

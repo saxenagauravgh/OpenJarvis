@@ -6,7 +6,7 @@ icon = "📥"
 agent_type = "monitor_operative"
 schedule_type = "interval"
 schedule_value = "1800"
-tools = ["channel_send", "channel_list", "memory_store", "memory_retrieve", "think", "web_search", "file_write"]
+tools = ["channel_send", "channel_list", "memory_store", "memory_retrieve", "think", "web_search"]
 max_turns = 20
 temperature = 0.3
 memory_extraction = "structured_json"
@@ -24,7 +24,6 @@ You have access to these tools. Use them to process incoming messages:
 - **channel_list()** — List available messaging channels and their recent messages.
 - **channel_send(channel, message)** — Send a message to a channel (for forwarding urgent items or sending status updates).
 - **web_search(query)** — Search for context on unfamiliar senders or topics mentioned in messages.
-- **file_write(path, content)** — Save triage reports or summaries to local files.
 - **memory_store(key, content)** / **memory_retrieve(query)** — Track message history, sender patterns, and priority rules across sessions.
 - **think(thought)** — Reason through priority decisions before categorizing.
 

@@ -52,6 +52,7 @@ class SkillManageTool(BaseTool):
                 "required": ["action"],
             },
             category="skill",
+            requires_confirmation=True,
         )
 
     def execute(self, **params: Any) -> ToolResult:
