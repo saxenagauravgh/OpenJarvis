@@ -119,17 +119,19 @@ RULES = """Rules for the test file (a program checks every rule; breaking one
 rejects it):
 - Reply with exactly ONE fenced code block (```python ... ```) and nothing else.
 - The file is tests/auto/{test_name}. It tests the module {module}.
-- Allowed imports: pytest, unittest.mock, the module under test ({module}, e.g.
-  `from {module} import name`), and these standard modules: {stdlib}.
-  No other imports (no os, sys, subprocess, socket, importlib, shutil).
-- Top level may contain only: a docstring, imports, constant assignments,
-  `def test_...` functions and `@pytest.fixture` functions. No classes, no
-  code that runs at import time, no pytestmark.
-- Decorators: only @pytest.fixture, @pytest.mark.parametrize(literal values),
-  @pytest.mark.asyncio.
-- Do not use eval, exec, compile, open, getattr, setattr, __import__, globals,
-  or any dunder attribute. Use pytest's tmp_path fixture for files
-  (tmp_path / "x").write_text(...) and monkeypatch for environment variables.
+- Import what you test with `from {module} import name1, name2` (only names
+  defined in that module). Other allowed imports: `import pytest` and these
+  standard modules: {stdlib}. Nothing else (no os, sys, pathlib, mock,
+  subprocess, importlib, inspect, functools, operator, hashlib).
+- Top level may contain only: a docstring, imports, UPPER_CASE constants,
+  `def test_...` functions and `@pytest.fixture` functions.
+- No classes, lambdas, nested functions, type annotations, default argument
+  values, *args/**kwargs, print, getattr, eval, exec, open, or names and
+  strings containing double underscores.
+- From pytest use only raises, approx, mark.parametrize (literal values),
+  mark.asyncio, fixture, param and warns. Never skip, xfail or importorskip.
+- Fixtures you may request: tmp_path, monkeypatch, capsys, caplog. Use
+  (tmp_path / "name") for files; no absolute paths, no "..", no .parent.
 - No network, no sleeping, no real subprocesses. Each test must be fast.
 - Write precise assertions on return values, so that a small bug in the
   module (a flipped comparison, a wrong number, a missing return) makes at

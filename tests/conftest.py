@@ -379,3 +379,36 @@ def written_sidecar(sidecar_path: Path, sample_sidecar_payload: dict) -> Path:
     """A written mining sidecar JSON file; returns the path."""
     sidecar_path.write_text(json.dumps(sample_sidecar_payload))
     return sidecar_path
+
+
+def pytest_ignore_collect(collection_path, config):
+    """Never collect tests Jarvis wrote by itself outside the gate's sandbox.
+
+    The self-improvement gate sets JARVIS_AUTO_TESTS_SANDBOX=1 inside the
+    sandbox; anywhere else (your own runs, CI) tests/auto is skipped.
+    """
+    parts = Path(str(collection_path)).parts
+    if "auto" in parts and "tests" in parts:
+        i = parts.index("tests")
+        if i + 1 < len(parts) and parts[i + 1] == "auto":
+            if os.environ.get("JARVIS_AUTO_TESTS_SANDBOX") != "1":
+                return True
+    return None
+
+
+def _is_auto_path(arg: str) -> bool:
+    parts = Path(arg.split("::", 1)[0]).resolve().parts
+    return any(
+        parts[i] == "tests" and parts[i + 1] == "auto" for i in range(len(parts) - 1)
+    )
+
+
+def pytest_sessionstart(session):
+    """Refuse explicit tests/auto paths outside the gate (no file is imported)."""
+    if os.environ.get("JARVIS_AUTO_TESTS_SANDBOX") == "1":
+        return
+    if any(_is_auto_path(str(a)) for a in session.config.args):
+        raise pytest.UsageError(
+            "tests/auto holds tests Jarvis wrote by itself; they run only inside "
+            "the self-improvement sandbox (jarvis self-improve)."
+        )

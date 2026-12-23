@@ -19,7 +19,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
+import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
@@ -30,7 +32,7 @@ from openjarvis.selfimprove.sandbox import Sandbox, SandboxRun, canary_check
 from openjarvis.selfimprove.snapshot import cleanup_snapshot, export_snapshot
 
 DEFAULT_LIMITS = {
-    "min_coverage_pct": 30.0,
+    "min_coverage_pct": 50.0,
     "min_mutants_killed": 1,
     "min_kill_rate": 0.34,
     "max_mutants": 6,
@@ -98,18 +100,28 @@ def _pytest(sbx: Sandbox, snap: Path, test_rel: str, module: str, cov: bool, tim
         "-c",
         str(snap / "pyproject.toml"),
         "--no-header",
+        "--strict-markers",
+        "--junitxml",
+        str(_reports(sbx) / "junit.xml"),
     ]
     if cov:
         assert sbx.tmp is not None
         # A directory, not a module name: pytest-cov would import the module
         # early and the plugin registries would then register twice.
         cov_dir = module_path(snap, module).parent
-        args += [f"--cov={cov_dir}", "--cov-report=json:" + str(sbx.tmp / "cov.json")]
+        args += [
+            f"--cov={cov_dir}",
+            "--cov-report=json:" + str(_reports(sbx) / "cov.json"),
+        ]
     args.append(str(snap / test_rel))
     pypath = [str(snap / "src")] + [str(p) for p in sbx.extra_read]
+    for name in ("junit.xml",) + (("cov.json", ".coverage") if cov else ()):
+        _clear(_reports(sbx) / name)
     env = {
         "PYTHONPATH": os.pathsep.join(pypath),
-        "COVERAGE_FILE": str(sbx.tmp / ".coverage"),
+        "COVERAGE_FILE": str(_reports(sbx) / ".coverage"),
+        # tests/conftest.py refuses to collect tests/auto without this.
+        "JARVIS_AUTO_TESTS_SANDBOX": "1",
     }
     return sbx.run(args, env=env, timeout=timeout)
 
@@ -117,7 +129,7 @@ def _pytest(sbx: Sandbox, snap: Path, test_rel: str, module: str, cov: bool, tim
 def _coverage_pct(sbx: Sandbox, file_path: Path) -> Optional[float]:
     assert sbx.tmp is not None
     try:
-        data = json.loads((sbx.tmp / "cov.json").read_text(encoding="utf-8"))
+        data = json.loads((_reports(sbx) / "cov.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     files = data.get("files") or {}
@@ -131,8 +143,53 @@ def _coverage_pct(sbx: Sandbox, file_path: Path) -> Optional[float]:
     return None
 
 
-def _passed(run: SandboxRun) -> bool:
-    return run.returncode == 0 and not run.timed_out
+def _reports(sbx: Sandbox) -> Path:
+    """Reports live beside the work folder, out of reach of tmp_path."""
+    assert sbx.tmp is not None
+    path = sbx.tmp / "reports"
+    path.mkdir(mode=0o700, exist_ok=True)
+    return path
+
+
+def _clear(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def _junit_counts(sbx: Sandbox) -> Optional[dict]:
+    path = _reports(sbx) / "junit.xml"
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        root = ET.fromstring(path.read_text(encoding="utf-8")[:2_000_000])
+    except (OSError, ET.ParseError):
+        return None
+    suite = root if root.tag == "testsuite" else root.find("testsuite")
+    if suite is None:
+        return None
+    try:
+        keys = ("tests", "failures", "errors", "skipped")
+        return {k: int(suite.get(k, "0")) for k in keys}
+    except ValueError:
+        return None
+
+
+def _passed(run: SandboxRun, sbx: Optional[Sandbox] = None, want: int = 0) -> bool:
+    """Exit code 0 and, when *sbx* is given, no skipped/xfailed/failed tests."""
+    if run.returncode != 0 or run.timed_out:
+        return False
+    if sbx is None:
+        return True
+    c = _junit_counts(sbx)
+    if not c:
+        return False
+    bad = c["skipped"] + c["failures"] + c["errors"]
+    return bad == 0 and c["tests"] >= want
 
 
 def gate_test_file(
@@ -146,10 +203,10 @@ def gate_test_file(
     sandbox_factory: SandboxFactory = _default_sandbox,
 ) -> TestGateResult:
     lim = {**DEFAULT_LIMITS, **(limits or {})}
-    check = check_test_source(source, module, test_rel)
-    if not check.ok:
-        return TestGateResult(False, "static check", check.reasons)
-    res = TestGateResult(False, "snapshot", tests=check.test_names)
+    first_check = check_test_source(source, module, test_rel)
+    if not first_check.ok:
+        return TestGateResult(False, "static check", first_check.reasons)
+    res = TestGateResult(False, "snapshot", tests=first_check.test_names)
     snap = None
     sbx = None
     try:
@@ -157,6 +214,14 @@ def gate_test_file(
         target = module_path(snap, module)
         if not target.is_file():
             res.reasons.append(f"module {module} does not exist at {ref}")
+            return res
+        # Second pass with the module's code: refuse re-exported names (os...).
+        check = check_test_source(
+            source, module, test_rel, target.read_text(encoding="utf-8")
+        )
+        if not check.ok:
+            res.stage = "static check"
+            res.reasons = check.reasons
             return res
         dest = snap / test_rel
         if dest.exists():
@@ -177,12 +242,12 @@ def gate_test_file(
         timeout = float(lim["run_timeout_s"])
         first = _pytest(sbx, snap, test_rel, module, True, timeout)
         res.output_tail = first.output[-1500:]
-        if not _passed(first):
+        if not _passed(first, sbx, len(check.test_names)):
             why = "timed out" if first.timed_out else f"exit code {first.returncode}"
             res.reasons.append(f"the new tests do not pass on the real code ({why})")
             return res
         second = _pytest(sbx, snap, test_rel, module, False, timeout)
-        if not _passed(second):
+        if not _passed(second, sbx, len(check.test_names)):
             res.reasons.append("the new tests are flaky (passed once, then failed)")
             return res
 

@@ -19,6 +19,19 @@ from openjarvis.selfimprove.promote import PromoteError, _git
 AUTO_BRANCH = "jarvis/auto"
 
 
+def _clean_env(**extra: str) -> dict[str, str]:
+    """Minimal environment for git: no inherited GIT_DIR, GIT_* or config."""
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", ""),
+        "LANG": "C",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    env.update(extra)
+    return env
+
+
 def _tip(repo: Path, branch: str) -> str | None:
     proc = subprocess.run(
         [
@@ -87,18 +100,24 @@ def add_auto_tests(
     fd, index = tempfile.mkstemp(prefix="jarvis-index-")
     os.close(fd)
     os.unlink(index)
-    env = {
-        **os.environ,
-        "GIT_INDEX_FILE": index,
-        "GIT_AUTHOR_NAME": f"Jarvis (for {name})" if name else "Jarvis",
-        "GIT_AUTHOR_EMAIL": email or "jarvis@localhost",
-        "GIT_COMMITTER_NAME": name or "Jarvis",
-        "GIT_COMMITTER_EMAIL": email or "jarvis@localhost",
-    }
+    env = _clean_env(
+        GIT_INDEX_FILE=index,
+        GIT_AUTHOR_NAME=f"Jarvis (for {name})" if name else "Jarvis",
+        GIT_AUTHOR_EMAIL=email or "jarvis@localhost",
+        GIT_COMMITTER_NAME=name or "Jarvis",
+        GIT_COMMITTER_EMAIL=email or "jarvis@localhost",
+    )
     try:
         _git(repo, "read-tree", parent, env=env)
         for path, content in files.items():
-            blob = _git(repo, "hash-object", "-w", "--stdin", input_text=content)
+            blob = _git(
+                repo,
+                "hash-object",
+                "-w",
+                "--stdin",
+                input_text=content,
+                env=_clean_env(),
+            )
             _git(
                 repo,
                 "update-index",
@@ -109,7 +128,14 @@ def add_auto_tests(
             )
         tree = _git(repo, "write-tree", env=env)
         commit = _git(repo, "commit-tree", tree, "-p", parent, "-m", message, env=env)
-        _git(repo, "update-ref", f"refs/heads/{branch}", commit, old or "0" * 40)
+        _git(
+            repo,
+            "update-ref",
+            f"refs/heads/{branch}",
+            commit,
+            old or "0" * 40,
+            env=_clean_env(),
+        )
     finally:
         try:
             os.unlink(index)

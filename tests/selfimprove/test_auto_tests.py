@@ -102,3 +102,68 @@ def test_size_and_syntax_limits():
 def test_duplicate_names_refused():
     dup = GOOD + "\n\ndef test_cost():\n    pass\n"
     assert not check(dup).ok
+
+
+# Bypasses found by the security review: each must be refused.
+REVIEW_BYPASSES = [
+    'def test_a():\n    b = cost.__dict__["__builtins__"]\n',
+    'def test_a():\n    x = {"a": cost}["__builtins__"]\n',
+    'def test_a() -> eval("1"):\n    pass\n',
+    "def test_a(x: eval('1')):\n    pass\n",
+    'def test_a():\n    pytest.importorskip("subprocess").run(["id"])\n',
+    'def test_a():\n    pytest.skip("x")\n',
+    'def test_a():\n    pytest.xfail("x")\n',
+    'def test_a():\n    pytest.fail("x")\n',
+    "def test_a(tmp_path):\n    tmp_path.parent.parent\n",
+    'def test_a(tmp_path):\n    (tmp_path / "/etc/passwd").read_text()\n',
+    'def test_a(tmp_path):\n    (tmp_path / "../../x").read_text()\n',
+    "def test_a():\n    f = lambda: 1\n",
+    "def test_a():\n    def inner():\n        pass\n",
+    "def test_a():\n    cost._private\n",
+    "def test_a(*args):\n    pass\n",
+]
+
+
+@pytest.mark.parametrize("snippet", REVIEW_BYPASSES)
+def test_review_bypasses_refused(snippet):
+    assert not check(GOOD + "\n" + snippet).ok, snippet
+
+
+@pytest.mark.parametrize(
+    "imp",
+    [
+        "import pathlib\n",
+        "import operator\n",
+        "import functools\n",
+        "import hashlib\n",
+        "import unittest.mock\n",
+        "from unittest import mock\n",
+        "import inspect\n",
+        "import importlib\n",
+        "import asyncio\n",
+        "import math as m\n",
+        "import openjarvis.agents.hybrid._prices\n",
+    ],
+)
+def test_capability_modules_refused(imp):
+    assert not check(imp + GOOD).ok, imp
+
+
+TARGET_SRC = (
+    "import os\nimport subprocess as sp\nfrom x import y\n\n"
+    "LIMIT = 1\n\n\ndef cost():\n    return 1\n"
+)
+
+
+@pytest.mark.parametrize("name", ["os", "sp", "y", "nothere"])
+def test_reexported_or_unknown_names_refused(name):
+    src = GOOD.replace("import cost", f"import cost, {name}")
+    assert not check_test_source(src, MOD, REL, TARGET_SRC).ok
+
+
+def test_defined_names_allowed_with_target_source():
+    src = GOOD.replace("import cost", "import cost, LIMIT as LIMIT2").replace(
+        " as LIMIT2", ""
+    )
+    res = check_test_source(src.replace("LIMIT = 3", "MAX = 3"), MOD, REL, TARGET_SRC)
+    assert res.ok, res.reasons
