@@ -354,6 +354,24 @@ class TraceStore:
         return cursor.rowcount > 0
 
     @_db_locked
+    def feedback_stats(self) -> dict[str, Any]:
+        """Counts of traces and thumbs feedback (score >= 0.5 is positive)."""
+        row = self._conn.execute(
+            "SELECT COUNT(*), COUNT(feedback), AVG(feedback), "
+            "SUM(CASE WHEN feedback >= 0.5 THEN 1 ELSE 0 END) FROM traces"
+        ).fetchone()
+        total, scored, mean, positive = row if row else (0, 0, None, 0)
+        scored = int(scored or 0)
+        positive = int(positive or 0)
+        return {
+            "total": int(total or 0),
+            "with_feedback": scored,
+            "mean_score": round(float(mean), 4) if mean is not None else 0.0,
+            "positive": positive,
+            "negative": scored - positive,
+        }
+
+    @_db_locked
     def close(self) -> None:
         """Close the underlying SQLite connection."""
         self._conn.close()
