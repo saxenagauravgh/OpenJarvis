@@ -52,3 +52,20 @@ def test_unknown_or_bad_ids(patch):
     patch(None)
     assert live_session.attachment_note("abc") == ""
     assert live_session.attachment_note(5) == ""
+
+
+def test_attach_frame_queues_short_notice_and_keeps_text(patch):
+    patch(fake())
+    session = live_session.LiveBridge.__new__(live_session.LiveBridge)
+    import asyncio
+    from collections import deque
+
+    session._inputs = deque()
+    session._inputs_ready = asyncio.Event()
+    session._attached = []
+    session._last_activity = 0.0
+    session.stop = lambda *a, **k: None
+    assert session._control('{"type":"attach","ids":["abc"]}') is True
+    assert list(session._inputs) == [live_session.ATTACH_NOTICE]
+    assert "F = ma." in session._attached[0]
+    assert "F = ma." not in live_session.ATTACH_NOTICE

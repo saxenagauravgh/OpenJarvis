@@ -44,6 +44,11 @@ MAX_RECAP_ITEM_CHARS = 1500
 INPUT_BUFFER_BYTES = 2 * 16000 * 2
 MAX_PENDING_TEXTS = 8
 MAX_ATTACH_FILES = 3
+ATTACH_NOTICE = (
+    "[The user attached a file in the chat. Say in one short sentence that you "
+    "have it. When they ask about it, call read_study_material first; the "
+    "attached file comes back before any Study Material.]"
+)
 
 
 def attachment_note(file_id: object) -> str:
@@ -74,8 +79,7 @@ def attachment_note(file_id: object) -> str:
         content = "No readable text was found in it."
     return (
         f'[The user attached the file "{name}" in the chat. {content}\n'
-        "Do not read the file aloud. Say in one short sentence that you have it, "
-        "then wait for the user's question and answer from it.]"
+        "Do not read the file aloud; answer the user's question from it.]"
     )
 
 
@@ -436,6 +440,7 @@ class LiveBridge:
         # To Gemini: ``bytes`` is microphone audio, ``str`` is typed text.
         self._inputs: deque[Union[bytes, str]] = deque()
         self._inputs_ready = asyncio.Event()
+        self._attached: list[str] = []
         self._buffered_audio = 0
 
         self._handle: Optional[str] = None
@@ -629,10 +634,16 @@ class LiveBridge:
         if kind == "attach" and isinstance(frame.get("ids"), list):
             for file_id in frame["ids"][:MAX_ATTACH_FILES]:
                 note = attachment_note(file_id)
+                if not note:
+                    continue
+                # Kept for the read_study_material tool, which reads it on
+                # demand whatever the order of speaking and attaching.
+                self._attached.append(note)
+                del self._attached[:-MAX_ATTACH_FILES]
                 pending = sum(isinstance(item, str) for item in self._inputs)
-                if note and pending < MAX_PENDING_TEXTS:
+                if pending < MAX_PENDING_TEXTS:
                     self._last_activity = time.monotonic()
-                    self._inputs.append(note)
+                    self._inputs.append(ATTACH_NOTICE)
                     self._inputs_ready.set()
             return True
         if kind == "text" and isinstance(frame.get("text"), str):
@@ -964,6 +975,8 @@ class LiveBridge:
                     logger.warning("Voice web search failed: %s", type(exc).__name__)
             if call.name == tutor_knowledge.STUDY_TOOL_NAME:
                 found = await asyncio.to_thread(_study_material, query)
+                if self._attached:
+                    found = "\n\n".join([*self._attached, found or ""]).strip()
                 response = (
                     {"result": found}
                     if found
