@@ -6,6 +6,7 @@
 import { buildWsProtocols } from '../useAgentEvents';
 import { publishLevel } from '../voice-level';
 import {
+  attachMessage,
   liveVoiceUrl,
   parseServerMessage,
   startMessage,
@@ -48,6 +49,8 @@ export interface LiveSessionCallbacks {
 export interface LiveSession {
   /** False if the server has not been ready yet. */
   sendText: (text: string) => boolean;
+  /** Tell the session about files attached in the chat (by id). */
+  sendFiles: (ids: string[]) => boolean;
   /** Silence the reply being played. */
   flush: () => void;
   stop: () => void;
@@ -334,6 +337,11 @@ export function startLiveSession(
     sendText: (text) => {
       if (ended || !everReady || socket?.readyState !== OPEN) return false;
       socket.send(textMessage(text));
+      return true;
+    },
+    sendFiles: (ids) => {
+      if (ended || !everReady || socket?.readyState !== OPEN || !ids.length) return false;
+      socket.send(attachMessage(ids));
       return true;
     },
     flush: () => {
