@@ -193,3 +193,179 @@ def list_cmd() -> None:
     for s in sessions:
         topic = (s.problem or {}).get("topic", "?")
         click.echo(f"{s.session_id}  {s.status.replace('_', ' '):<15} {topic}")
+
+
+# -- autonomy level R1: Jarvis writes its own tests --------------------------
+
+
+def _writer_ask(model: str):
+    from openjarvis.selfimprove.gate_dir import read_env_file
+    from openjarvis.selfimprove.test_writer import nvidia_ask, ollama_ask
+
+    if model.startswith("ollama:"):
+        return ollama_ask(model.split(":", 1)[1])
+
+    key = read_env_file("proposer.env").get("NVIDIA_API_KEY", "")
+    if not key:
+        raise GateConfigError("proposer.env has no NVIDIA_API_KEY.")
+    return nvidia_ask(key, model=model)
+
+
+def _run_cycle(repo: Path, model: str, max_targets: int):
+    from openjarvis.selfimprove.cycle import run_test_cycle
+
+    return run_test_cycle(
+        repo,
+        _writer_ask(model),
+        max_targets=max_targets,
+        free_writer=model.startswith("ollama:"),
+    )
+
+
+@self_improve.command("tests-cycle")
+@click.option("--repo", type=click.Path(file_okay=False, path_type=Path), default=None)
+@click.option(
+    "--writer-model", default="nvidia/nemotron-3-ultra-550b-a55b", show_default=True
+)
+@click.option("--max-targets", type=int, default=2, show_default=True)
+def tests_cycle_cmd(repo: Optional[Path], writer_model: str, max_targets: int) -> None:
+    """Run one cycle now: Jarvis writes tests for untested code.
+
+    Accepted tests go to the local jarvis/auto branch only.
+    """
+    from openjarvis.selfimprove.nightly import RunBlocked, record_outcome, run_lock
+
+    root = repo or _repo_root()
+    try:
+        with run_lock():
+            report = _run_cycle(root, writer_model, max_targets)
+    except RunBlocked as exc:
+        raise click.ClickException(str(exc)) from None
+    except GateConfigError as exc:
+        _fail(f"{exc}\n{_CONFIG_HELP}", EXIT_CONFIG)
+    record_outcome(report.ok, report.summary())
+    click.echo(report.summary())
+
+
+@self_improve.command("nightly")
+@click.option("--repo", type=click.Path(file_okay=False, path_type=Path), required=True)
+@click.option(
+    "--writer-model", default="nvidia/nemotron-3-ultra-550b-a55b", show_default=True
+)
+@click.option("--no-idle-check", is_flag=True, help="Run even if the Mac is in use.")
+def nightly_cmd(repo: Path, writer_model: str, no_idle_check: bool) -> None:
+    """Used by the schedule: safety checks, then one tests cycle."""
+    from openjarvis.selfimprove.nightly import (
+        RunBlocked,
+        preflight,
+        record_outcome,
+        run_lock,
+    )
+
+    pf = preflight(repo, require_idle=not no_idle_check)
+    if not pf.ok:
+        click.echo("Skipped tonight: " + "; ".join(pf.reasons))
+        return
+    try:
+        with run_lock():
+            report = _run_cycle(repo, writer_model, 2)
+    except RunBlocked as exc:
+        click.echo(f"Skipped: {exc}")
+        return
+    except GateConfigError as exc:
+        record_outcome(False, f"Setup needed: {exc}")
+        click.echo(f"Setup needed: {exc}")
+        return
+    st = record_outcome(report.ok, report.summary())
+    click.echo(report.summary())
+    if st.get("breaker_tripped"):
+        click.echo("Three runs in a row failed; runs are paused until you resume.")
+
+
+@self_improve.command("stop")
+def stop_cmd() -> None:
+    """Stop switch: no self-improvement run starts until you resume."""
+    from openjarvis.selfimprove.nightly import stop
+
+    click.echo(f"Stopped. ({stop()} exists.) Resume with: jarvis self-improve resume")
+
+
+@self_improve.command("resume")
+def resume_cmd() -> None:
+    """Turn the stop switch off and reset the failure counter."""
+    from openjarvis.selfimprove.nightly import resume
+
+    resume()
+    click.echo("Resumed. The next scheduled run may start.")
+
+
+@self_improve.command("status")
+def status_cmd() -> None:
+    """Plain summary: switch, schedule, budget, last run, jarvis/auto tests."""
+    from openjarvis.selfimprove.auto_branch import AUTO_BRANCH, auto_files
+    from openjarvis.selfimprove.gate_dir import gate_dir
+    from openjarvis.selfimprove.ledger import Ledger
+    from openjarvis.selfimprove.nightly import load_state, plist_path, stop_file
+
+    st = load_state()
+    led = Ledger()
+    click.echo(f"Stop switch:  {'ON' if stop_file().exists() else 'off'}")
+    click.echo(
+        f"Paused after failures: {'yes' if st.get('breaker_tripped') else 'no'}"
+        f" ({st.get('consecutive_failures', 0)} failed in a row)"
+    )
+    click.echo(
+        f"Schedule:     {'installed' if plist_path().exists() else 'not installed'}"
+    )
+    click.echo(f"Budget:       ${led.spent():.2f} of ${led.cap:.2f} this month")
+    click.echo(f"Last run:     {st.get('last_run', 'never')}")
+    try:
+        files = auto_files(_repo_root())
+    except click.ClickException:
+        files = []
+    click.echo(f"{AUTO_BRANCH}: {len(files)} auto test file(s)")
+    latest = gate_dir() / "reports" / "latest-self-improve.txt"
+    if latest.exists():
+        click.echo("\n" + latest.read_text(encoding="utf-8"))
+
+
+@self_improve.command("freeze-gate")
+@click.argument("tag")
+def freeze_gate_cmd(tag: str) -> None:
+    """Copy the code at git tag TAG (e.g. bootstrap-1) into the gate folder."""
+    from openjarvis.selfimprove.nightly import freeze_gate
+
+    try:
+        dest = freeze_gate(_repo_root(), tag)
+    except (ValueError, FileExistsError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from None
+    click.echo(f"Frozen gate copy at {dest}")
+
+
+@self_improve.command("schedule")
+@click.argument("tag")
+@click.option("--hour", type=click.IntRange(0, 23), default=3, show_default=True)
+@click.option("--yes", is_flag=True, help="Do not ask for confirmation.")
+def schedule_cmd(tag: str, hour: int, yes: bool) -> None:
+    """Run a tests cycle every night, using the frozen gate copy for TAG."""
+    from openjarvis.selfimprove.nightly import frozen_dir, install_schedule
+
+    frozen = frozen_dir(tag)
+    if not (frozen / "src").is_dir():
+        raise click.ClickException(f"Run first: jarvis self-improve freeze-gate {tag}")
+    if not yes and not click.confirm(
+        f"Install a nightly run at {hour:02d}:00 (plugged in and idle only)?",
+        default=False,
+    ):
+        click.echo("Nothing was done.")
+        return
+    path = install_schedule(_repo_root(), frozen, hour=hour)
+    click.echo(f"Installed {path}. Stop any time: jarvis self-improve stop")
+
+
+@self_improve.command("unschedule")
+def unschedule_cmd() -> None:
+    """Remove the nightly schedule."""
+    from openjarvis.selfimprove.nightly import remove_schedule
+
+    click.echo("Removed." if remove_schedule() else "No schedule was installed.")
