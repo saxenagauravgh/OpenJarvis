@@ -32,10 +32,15 @@ from openjarvis.selfimprove.ledger import Ledger
 
 LABEL = "com.openjarvis.selfimprove"
 BREAKER_LIMIT = 3
-MIN_FREE_RAM_GB = 2.5
+#: Nights that cost something and brought nothing, before runs are paused.
+EMPTY_LIMIT = 5
+#: An 8 GB Mac that is doing nothing has about 2 GB to spare.
+MIN_FREE_RAM_GB = 1.5
 MIN_FREE_DISK_GB = 3.0
 MIN_IDLE_S = 600
 MIN_BUDGET_USD = 0.05
+#: One run a day. The schedule tries every hour, as the Mac may be asleep.
+MIN_HOURS_BETWEEN = 20
 
 
 class RunBlocked(RuntimeError):
@@ -81,6 +86,7 @@ def resume() -> None:
         pass
     st = load_state()
     st["consecutive_failures"] = 0
+    st["empty_in_a_row"] = 0
     st["breaker_tripped"] = False
     save_state(st)
 
@@ -152,7 +158,7 @@ def preflight(
     st = load_state()
     if st.get("breaker_tripped"):
         reasons.append(
-            f"{BREAKER_LIMIT} runs in a row failed, so runs are paused "
+            f"runs are paused, as {st.get('paused_because', 'they kept failing')} "
             "(read the last report, then run: jarvis self-improve resume)"
         )
     why = power()
@@ -187,17 +193,45 @@ def run_lock() -> Iterator[None]:
             fcntl.flock(fh, fcntl.LOCK_UN)
 
 
-def record_outcome(ok: bool, summary: str) -> dict:
+def ran_today(now: Optional[datetime] = None) -> bool:
+    """Whether a run has already been made in the last ``MIN_HOURS_BETWEEN``."""
+    try:
+        last = datetime.fromisoformat(load_state()["last_run"])
+        hours = ((now or datetime.now(timezone.utc)) - last).total_seconds() / 3600
+    except (KeyError, TypeError, ValueError):
+        return False
+    return 0 <= hours < MIN_HOURS_BETWEEN  # a clock set back must not block runs
+
+
+def record_skip(reasons: list[str]) -> dict:
+    """Remember why a run did not start, so that ``status`` can say so."""
+    st = load_state()
+    st["last_skip"] = datetime.now(timezone.utc).isoformat()
+    st["last_skip_reasons"] = reasons
+    st["skips_since_run"] = int(st.get("skips_since_run", 0)) + 1
+    save_state(st)
+    return st
+
+
+def record_outcome(ok: bool, summary: str, *, empty: bool = False) -> dict:
+    """Note how a run went. *empty*: it had work, but nothing was accepted."""
     st = load_state()
     now = datetime.now(timezone.utc).isoformat()
     st["last_run"] = now
+    st["skips_since_run"] = 0
     if ok:
         st["consecutive_failures"] = 0
-        st["last_success"] = now
+        st["empty_in_a_row"] = int(st.get("empty_in_a_row", 0)) + 1 if empty else 0
+        if not empty:
+            st["last_success"] = now
     else:
         st["consecutive_failures"] = int(st.get("consecutive_failures", 0)) + 1
-        if st["consecutive_failures"] >= BREAKER_LIMIT:
-            st["breaker_tripped"] = True
+    if st["consecutive_failures"] >= BREAKER_LIMIT:
+        st["breaker_tripped"] = True
+        st["paused_because"] = f"{BREAKER_LIMIT} in a row failed"
+    elif st.get("empty_in_a_row", 0) >= EMPTY_LIMIT:
+        st["breaker_tripped"] = True
+        st["paused_because"] = f"{EMPTY_LIMIT} in a row brought nothing"
     save_state(st)
     reports = ensure_gate_dir() / "reports"
     reports.mkdir(exist_ok=True, mode=0o700)
@@ -238,12 +272,20 @@ def plist_path() -> Path:
     return Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 
 
-def build_plist(repo: Path, frozen: Path, *, hour: int = 3, minute: int = 0) -> bytes:
+def build_plist(repo: Path, frozen: Path, *, minute: int = 0) -> bytes:
+    """A try every hour. ``nightly`` itself runs at most once a day.
+
+    A single time of day would hardly ever work: at 03:00 the Mac is asleep, and
+    when it wakes, someone is using it.
+    """
     gate = gate_dir()
     logs = gate / "logs"
     data = {
         "Label": LABEL,
         "ProgramArguments": [
+            # Awake while a run is going, and only then.
+            "/usr/bin/caffeinate",
+            "-i",
             sys.executable,
             "-m",
             "openjarvis.cli",
@@ -258,7 +300,7 @@ def build_plist(repo: Path, frozen: Path, *, hour: int = 3, minute: int = 0) -> 
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
         },
         "WorkingDirectory": str(Path(repo).resolve()),
-        "StartCalendarInterval": {"Hour": int(hour), "Minute": int(minute)},
+        "StartCalendarInterval": {"Minute": int(minute)},
         "RunAtLoad": False,
         "KeepAlive": False,
         "LowPriorityIO": True,
@@ -270,13 +312,11 @@ def build_plist(repo: Path, frozen: Path, *, hour: int = 3, minute: int = 0) -> 
     return plistlib.dumps(data)
 
 
-def install_schedule(
-    repo: Path, frozen: Path, *, hour: int = 3, minute: int = 0
-) -> Path:
+def install_schedule(repo: Path, frozen: Path, *, minute: int = 0) -> Path:
     (gate_dir() / "logs").mkdir(parents=True, exist_ok=True, mode=0o700)
     path = plist_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(build_plist(repo, frozen, hour=hour, minute=minute))
+    path.write_bytes(build_plist(repo, frozen, minute=minute))
     uid = os.getuid()
     subprocess.run(["launchctl", "bootout", f"gui/{uid}/{LABEL}"], capture_output=True)
     proc = subprocess.run(

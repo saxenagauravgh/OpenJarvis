@@ -71,6 +71,28 @@ def auto_files(repo: Path, branch: str = AUTO_BRANCH) -> list[str]:
     return [line for line in out.splitlines() if line]
 
 
+def read_auto_files(repo: Path, branch: str = AUTO_BRANCH) -> dict[str, str]:
+    """The accepted test files with their text."""
+    return {
+        path: _git(Path(repo), "show", f"refs/heads/{branch}:{path}") + "\n"
+        for path in auto_files(repo, branch)
+        if NAME_RE.fullmatch(path)
+    }
+
+
+def default_base(repo: Path) -> str:
+    """The code to write tests for: the main line, not whatever is checked out."""
+    for ref in ("refs/remotes/origin/main", "refs/heads/main"):
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", ref],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+        )
+        if proc.returncode == 0:
+            return ref
+    return "HEAD"
+
+
 def add_auto_tests(
     repo: Path,
     files: Dict[str, str],

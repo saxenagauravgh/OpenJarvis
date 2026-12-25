@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from openjarvis.selfimprove import sandbox as sb
-from openjarvis.selfimprove.test_gate import gate_test_file
+from openjarvis.selfimprove.test_gate import failing_auto_tests, gate_test_file
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "darwin" or not Path(sb.SANDBOX_EXEC).exists(),
@@ -81,7 +81,8 @@ def repo(tmp_path):
 
 
 def factory(snap):
-    return sb.Sandbox(code_roots=[snap])
+    # Wherever this pytest is from: the app removes it from the virtualenv.
+    return sb.Sandbox(code_roots=[snap], extra_read=[Path(pytest.__file__).parents[1]])
 
 
 def run(repo, src):
@@ -107,6 +108,45 @@ def test_tests_without_assertions_rejected(repo):
 def test_failing_tests_rejected(repo):
     res = run(repo, FAILS)
     assert not res.accepted and res.stage == "tests pass"
+    # The test and the code disagree: either of them could be wrong.
+    assert res.possible_bug
+
+
+def test_a_test_that_crashes_is_no_sign_of_a_bug(repo):
+    crash = GOOD.replace("assert is_even(4) is True", "assert is_even([]) is True")
+    res = run(repo, crash)
+    assert res.stage == "tests pass" and not res.possible_bug
+
+
+def test_weak_tests_are_rejected(repo):
+    weak = """from openjarvis.mini import clamp, is_even
+
+
+def test_a_little():
+    assert clamp(5, 0, 10) == 5
+    clamp(-1, 0, 10)
+    clamp(11, 0, 10)
+    assert is_even(4) in (True, False)
+"""
+    res = run(repo, weak)
+    assert res.stage == "broken-copy check" and res.mutants_killed < res.mutants_total
+
+
+def test_accepted_tests_are_run_again_on_new_code(repo):
+    assert failing_auto_tests(repo, {}, sandbox_factory=factory) == []
+    assert failing_auto_tests(repo, {REL: GOOD}, sandbox_factory=factory) == []
+    code = repo / "src/openjarvis/mini.py"
+    code.write_text(MINI.replace("n % 2 == 0", "n % 2 == 1"))
+    git(repo, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-qam", "break")
+    assert failing_auto_tests(repo, {REL: GOOD}, sandbox_factory=factory) == [REL]
+
+
+def test_not_being_able_to_run_is_not_a_failing_test(repo, tmp_path):
+    def without_pytest(snap):
+        return sb.Sandbox(code_roots=[snap], python=Path("/usr/bin/false"))
+
+    with pytest.raises(RuntimeError):
+        failing_auto_tests(repo, {REL: GOOD}, sandbox_factory=without_pytest)
 
 
 def test_static_rejection_runs_nothing(repo):

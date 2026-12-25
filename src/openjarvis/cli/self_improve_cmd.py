@@ -243,7 +243,7 @@ def tests_cycle_cmd(repo: Optional[Path], writer_model: str, max_targets: int) -
         raise click.ClickException(str(exc)) from None
     except GateConfigError as exc:
         _fail(f"{exc}\n{_CONFIG_HELP}", EXIT_CONFIG)
-    record_outcome(report.ok, report.summary())
+    record_outcome(report.ok, report.summary(), empty=report.empty)
     click.echo(report.summary())
 
 
@@ -254,17 +254,22 @@ def tests_cycle_cmd(repo: Optional[Path], writer_model: str, max_targets: int) -
 )
 @click.option("--no-idle-check", is_flag=True, help="Run even if the Mac is in use.")
 def nightly_cmd(repo: Path, writer_model: str, no_idle_check: bool) -> None:
-    """Used by the schedule: safety checks, then one tests cycle."""
+    """Used by the schedule: safety checks, then one tests cycle a day."""
     from openjarvis.selfimprove.nightly import (
         RunBlocked,
         preflight,
+        ran_today,
         record_outcome,
+        record_skip,
         run_lock,
     )
 
+    if ran_today():
+        return  # the schedule tries every hour
     pf = preflight(repo, require_idle=not no_idle_check)
     if not pf.ok:
-        click.echo("Skipped tonight: " + "; ".join(pf.reasons))
+        record_skip(pf.reasons)
+        click.echo("Not now: " + "; ".join(pf.reasons))
         return
     try:
         with run_lock():
@@ -276,10 +281,10 @@ def nightly_cmd(repo: Path, writer_model: str, no_idle_check: bool) -> None:
         record_outcome(False, f"Setup needed: {exc}")
         click.echo(f"Setup needed: {exc}")
         return
-    st = record_outcome(report.ok, report.summary())
+    st = record_outcome(report.ok, report.summary(), empty=report.empty)
     click.echo(report.summary())
     if st.get("breaker_tripped"):
-        click.echo("Three runs in a row failed; runs are paused until you resume.")
+        click.echo(f"Runs are paused, as {st['paused_because']}, until you resume.")
 
 
 @self_improve.command("stop")
@@ -311,14 +316,20 @@ def status_cmd() -> None:
     led = Ledger()
     click.echo(f"Stop switch:  {'ON' if stop_file().exists() else 'off'}")
     click.echo(
-        f"Paused after failures: {'yes' if st.get('breaker_tripped') else 'no'}"
-        f" ({st.get('consecutive_failures', 0)} failed in a row)"
+        f"Paused:       {'yes' if st.get('breaker_tripped') else 'no'}"
+        f" ({st.get('consecutive_failures', 0)} failed and "
+        f"{st.get('empty_in_a_row', 0)} brought nothing in a row)"
     )
     click.echo(
         f"Schedule:     {'installed' if plist_path().exists() else 'not installed'}"
     )
     click.echo(f"Budget:       ${led.spent():.2f} of ${led.cap:.2f} this month")
     click.echo(f"Last run:     {st.get('last_run', 'never')}")
+    if st.get("skips_since_run"):
+        click.echo(
+            f"Tried {st['skips_since_run']} time(s) since then, but: "
+            + "; ".join(st.get("last_skip_reasons", []))
+        )
     try:
         files = auto_files(_repo_root())
     except click.ClickException:
@@ -344,22 +355,21 @@ def freeze_gate_cmd(tag: str) -> None:
 
 @self_improve.command("schedule")
 @click.argument("tag")
-@click.option("--hour", type=click.IntRange(0, 23), default=3, show_default=True)
 @click.option("--yes", is_flag=True, help="Do not ask for confirmation.")
-def schedule_cmd(tag: str, hour: int, yes: bool) -> None:
-    """Run a tests cycle every night, using the frozen gate copy for TAG."""
+def schedule_cmd(tag: str, yes: bool) -> None:
+    """Run one tests cycle a day, using the frozen gate copy for TAG."""
     from openjarvis.selfimprove.nightly import frozen_dir, install_schedule
 
     frozen = frozen_dir(tag)
     if not (frozen / "src").is_dir():
         raise click.ClickException(f"Run first: jarvis self-improve freeze-gate {tag}")
     if not yes and not click.confirm(
-        f"Install a nightly run at {hour:02d}:00 (plugged in and idle only)?",
+        "Let Jarvis run once a day, when this Mac is plugged in and nobody uses it?",
         default=False,
     ):
         click.echo("Nothing was done.")
         return
-    path = install_schedule(_repo_root(), frozen, hour=hour)
+    path = install_schedule(_repo_root(), frozen)
     click.echo(f"Installed {path}. Stop any time: jarvis self-improve stop")
 
 

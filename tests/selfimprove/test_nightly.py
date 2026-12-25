@@ -1,4 +1,5 @@
 import plistlib
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -98,12 +99,12 @@ def test_machine_parsers():
 
 
 def test_plist_runs_frozen_copy_without_keepalive(tmp_path):
-    data = plistlib.loads(
-        nt.build_plist(tmp_path / "repo", tmp_path / "frozen", hour=3)
-    )
+    data = plistlib.loads(nt.build_plist(tmp_path / "repo", tmp_path / "frozen"))
     assert data["Label"] == nt.LABEL
     assert data["KeepAlive"] is False and data["RunAtLoad"] is False
-    assert data["StartCalendarInterval"] == {"Hour": 3, "Minute": 0}
+    # Every hour: at one fixed time the Mac would be asleep or in use.
+    assert data["StartCalendarInterval"] == {"Minute": 0}
+    assert data["ProgramArguments"][0] == "/usr/bin/caffeinate"
     assert data["EnvironmentVariables"]["PYTHONPATH"].endswith("frozen/src")
     assert "nightly" in data["ProgramArguments"]
 
@@ -112,3 +113,53 @@ def test_frozen_dir_name_rules():
     with pytest.raises(ValueError):
         nt.frozen_dir("../evil")
     assert nt.frozen_dir("bootstrap-1").name == "gate-bootstrap-1"
+
+
+def test_one_run_a_day():
+    assert not nt.ran_today()
+    nt.record_outcome(True, "fine")
+    now = datetime.now(timezone.utc)
+    assert nt.ran_today() and nt.ran_today(now + timedelta(hours=19))
+    assert not nt.ran_today(now + timedelta(hours=21))
+    assert not nt.ran_today(now - timedelta(days=3))  # the clock was set back
+
+
+def test_skipped_nights_are_remembered_until_a_run():
+    nt.record_skip(["the Mac is on battery"])
+    st = nt.record_skip(["the Mac is being used"])
+    assert st["skips_since_run"] == 2
+    assert st["last_skip_reasons"] == ["the Mac is being used"]
+    assert "consecutive_failures" not in st and not nt.ran_today()
+    assert nt.record_outcome(True, "fine")["skips_since_run"] == 0
+
+
+def test_nights_that_bring_nothing_pause_the_runs(tmp_path):
+    for _ in range(nt.EMPTY_LIMIT - 1):
+        assert not nt.record_outcome(True, "none", empty=True).get("breaker_tripped")
+    assert "last_success" not in nt.load_state()
+    st = nt.record_outcome(True, "none", empty=True)
+    assert st["breaker_tripped"] and "brought nothing" in st["paused_because"]
+    pf = nt.preflight(tmp_path, ledger=led(tmp_path), **ok_checks())
+    assert any("brought nothing" in reason for reason in pf.reasons)
+    nt.resume()
+    assert not nt.record_outcome(True, "none", empty=True)["breaker_tripped"]
+
+
+def test_a_night_with_something_new_starts_the_count_again():
+    nt.record_outcome(True, "none", empty=True)
+    assert nt.record_outcome(True, "one")["empty_in_a_row"] == 0
+
+
+def test_the_schedule_skips_quietly_and_status_says_why(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+
+    from openjarvis.cli.self_improve_cmd import self_improve
+
+    monkeypatch.setattr(
+        nt, "preflight", lambda *a, **k: nt.Preflight(False, ["the Mac is on battery"])
+    )
+    run = CliRunner().invoke
+    assert "on battery" in run(self_improve, ["nightly", "--repo", "."]).output
+    assert "Tried 1 time(s)" in run(self_improve, ["status"]).output
+    nt.record_outcome(True, "fine")
+    assert run(self_improve, ["nightly", "--repo", "."]).output == ""

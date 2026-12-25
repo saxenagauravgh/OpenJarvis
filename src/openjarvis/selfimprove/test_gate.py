@@ -32,12 +32,17 @@ from openjarvis.selfimprove.sandbox import Sandbox, SandboxRun, canary_check
 from openjarvis.selfimprove.snapshot import cleanup_snapshot, export_snapshot
 
 DEFAULT_LIMITS = {
-    "min_coverage_pct": 50.0,
-    "min_mutants_killed": 1,
-    "min_kill_rate": 0.34,
-    "max_mutants": 6,
+    "min_coverage_pct": 70.0,
+    # Of the deliberate bugs, at least this many (or all, if there are fewer).
+    "min_mutants_killed": 3,
+    "min_kill_rate": 0.6,
+    "max_mutants": 10,
     "run_timeout_s": 180,
 }
+
+
+class SandboxLeak(RuntimeError):
+    """Something that must be out of reach was reachable. Nothing may run."""
 
 
 @dataclass
@@ -51,6 +56,8 @@ class TestGateResult:
     mutants_killed: int = 0
     mutant_notes: list[str] = field(default_factory=list)
     canary_leaks: list[str] = field(default_factory=list)
+    #: An assertion fails on the real code: a wrong test, or a real bug.
+    possible_bug: bool = False
     output_tail: str = ""
 
     def to_dict(self) -> dict:
@@ -192,6 +199,56 @@ def _passed(run: SandboxRun, sbx: Optional[Sandbox] = None, want: int = 0) -> bo
     return bad == 0 and c["tests"] >= want
 
 
+def _only_assertions_failed(run: SandboxRun, sbx: Sandbox) -> bool:
+    """Whether the tests ran and an ``assert`` in one of them was false."""
+    counts = _junit_counts(sbx)
+    if run.timed_out or run.returncode != 1 or not counts or counts["errors"]:
+        return False
+    return bool(counts["failures"]) and "AssertionError" in run.output
+
+
+def failing_auto_tests(
+    repo: Path,
+    files: dict[str, str],
+    *,
+    ref: str = "HEAD",
+    timeout: float = 180,
+    sandbox_factory: SandboxFactory = _default_sandbox,
+) -> list[str]:
+    """Which already accepted test files no longer pass on the code at *ref*.
+
+    They passed once, so a failure means that the code has changed: perhaps on
+    purpose, perhaps not. That is for the owner to decide.
+    """
+    if not files:
+        return []
+    snap = export_snapshot(Path(repo), ref=ref).resolve()
+    sbx = None
+    try:
+        for rel, source in files.items():
+            dest = snap / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(source, encoding="utf-8")
+        sbx = sandbox_factory(snap)
+        leaks = canary_check(sbx, repo_roots=[Path(repo)])
+        if leaks:
+            raise SandboxLeak("the sandbox is not sealed: " + ", ".join(leaks[:5]))
+        failing = []
+        for rel in sorted(files):
+            run = _pytest(sbx, snap, rel, "", False, timeout)
+            if _junit_counts(sbx) is None and not run.timed_out:
+                raise RuntimeError(
+                    f"The tests could not be run: {run.output.strip()[-200:]}"
+                )
+            if not _passed(run, sbx):
+                failing.append(rel)
+        return failing
+    finally:
+        if sbx is not None:
+            sbx.cleanup()
+        cleanup_snapshot(snap)
+
+
 def gate_test_file(
     repo: Path,
     *,
@@ -245,6 +302,7 @@ def gate_test_file(
         if not _passed(first, sbx, len(check.test_names)):
             why = "timed out" if first.timed_out else f"exit code {first.returncode}"
             res.reasons.append(f"the new tests do not pass on the real code ({why})")
+            res.possible_bug = _only_assertions_failed(first, sbx)
             return res
         second = _pytest(sbx, snap, test_rel, module, False, timeout)
         if not _passed(second, sbx, len(check.test_names)):
@@ -282,9 +340,8 @@ def gate_test_file(
         finally:
             target.write_text(original, encoding="utf-8")
         rate = res.mutants_killed / res.mutants_total
-        if res.mutants_killed < int(lim["min_mutants_killed"]) or rate < float(
-            lim["min_kill_rate"]
-        ):
+        needed = min(int(lim["min_mutants_killed"]), res.mutants_total)
+        if res.mutants_killed < needed or rate < float(lim["min_kill_rate"]):
             res.reasons.append(
                 f"the tests caught only {res.mutants_killed} of "
                 f"{res.mutants_total} deliberate bugs"
