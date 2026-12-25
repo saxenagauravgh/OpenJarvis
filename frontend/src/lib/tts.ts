@@ -104,10 +104,40 @@ function browserSynth(): SpeechSynthesis | null {
 /** The Mac voice the user chose. When installed it is used for all speech. */
 export const PREFERRED_VOICE = 'Rishi';
 
+/**
+ * Indian English voices that ship with Windows (used by the Windows app,
+ * where Rishi does not exist). Only local voices: the "Online (Natural)"
+ * ones need Microsoft's cloud, which an office proxy may block.
+ */
+export const WINDOWS_ENGLISH_VOICES = ['Microsoft Heera', 'Microsoft Ravi', 'Microsoft Prabhat'];
+
+/** Windows Hindi voices (installed with the Hindi language's speech pack). */
+export const WINDOWS_HINDI_VOICES = ['Microsoft Kalpana', 'Microsoft Hemant'];
+
+function firstLocalByName(voices: SpeechSynthesisVoice[], names: string[]): SpeechSynthesisVoice | undefined {
+  for (const name of names) {
+    const v = voices.find((x) => x.name?.startsWith(name) && x.localService !== false);
+    if (v) return v;
+  }
+  return undefined;
+}
+
 function preferredVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | undefined {
   const matches = voices.filter((v) => v.name?.startsWith(PREFERRED_VOICE));
   // An Enhanced or Premium download of the same voice sounds better.
-  return matches.find((v) => /enhanced|premium/i.test(v.name)) ?? matches[0];
+  return (
+    matches.find((v) => /enhanced|premium/i.test(v.name)) ??
+    matches[0] ??
+    firstLocalByName(voices, WINDOWS_ENGLISH_VOICES)
+  );
+}
+
+/** Hindi voice: the Windows voices when present, else the first Hindi voice (Mac). */
+export function pickHindiVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | undefined {
+  return (
+    firstLocalByName(voices, WINDOWS_HINDI_VOICES) ??
+    voices.find((v) => v.lang?.toLowerCase().startsWith('hi'))
+  );
 }
 
 /** Prefer the chosen voice, then Indian English, then any local English voice. */
@@ -227,7 +257,7 @@ async function playSource(id: string, source: SpeechSource): Promise<void> {
     const utterance = new SpeechSynthesisUtterance(spoken);
     utterance.rate = speechSpeed;
     const hindi = /[\u0900-\u097F]/.test(spoken)
-      ? synth.getVoices().find((v) => v.lang?.toLowerCase().startsWith('hi'))
+      ? pickHindiVoice(synth.getVoices())
       : undefined;
     const voice = hindi ?? pickBrowserVoice(synth);
     if (voice) {
