@@ -37,6 +37,20 @@ describe('answerBefore', () => {
     ];
     expect(answerBefore(chat, '5')).toBe('1');
   });
+  it('takes a short formula, and never the message that made another offer', () => {
+    const offer = { ...message('4', 'assistant', 'Press Save to keep my last answer as a PDF, please.') };
+    offer.actions = [
+      { setting: 'save_answer', value: 'previous', status: 'proposed', path: '/x', label: 'x' },
+    ];
+    const chat = [
+      message('1', 'assistant', LONG),
+      message('2', 'user', 'and energy?'),
+      message('3', 'assistant', '$E = mc^2$'),
+      offer,
+      message('5', 'assistant', 'Press Save.'),
+    ];
+    expect(answerBefore(chat, '5')).toBe('3');
+  });
   it('takes a short answer when there is nothing else, and never a later one', () => {
     const chat = [
       message('1', 'assistant', 'The newton.'),

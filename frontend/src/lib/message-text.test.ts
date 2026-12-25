@@ -53,6 +53,8 @@ describe('normalizeMathDelimiters', () => {
     expect(normalizeMathDelimiters('1. So\n   $$a$$')).toBe('1. So\n   $$\n   a\n   $$');
     expect(normalizeMathDelimiters('here $$a$$ inside')).toBe('here $$a$$ inside');
     expect(normalizeMathDelimiters('$$\na\n$$')).toBe('$$\na\n$$');
+    const code = '```latex\n$$a$$\n```';
+    expect(normalizeMathDelimiters(code)).toBe(code);
   });
 
   it('converts \\( \\) and \\[ \\] to dollar delimiters', async () => {

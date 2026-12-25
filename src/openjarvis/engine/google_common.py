@@ -447,7 +447,7 @@ async def stream_text(
     api_key = load_api_key()
     if not api_key:
         raise MissingAPIKeyError(
-            "GEMINI_API_KEY not set — add it in Settings under API Keys"
+            "GEMINI_API_KEY not set — add it in Settings, next to Gemini key"
         )
     system_instruction, contents = build_contents(messages)
     config = build_config(
@@ -505,14 +505,14 @@ _ERRORS: Dict[str, ErrorInfo] = {
     for info in (
         ErrorInfo(
             "no_key",
-            "No API key is set up for this model. Add it in Settings under API "
-            "Keys, then try again.",
+            "Jarvis has no Gemini key yet. Add it in Settings, next to Gemini key, "
+            "then try again.",
             False,
         ),
         ErrorInfo(
             "bad_key",
-            "The API key was rejected. Check it in Settings under API Keys, then "
-            "try again.",
+            "Google did not accept the Gemini key. Check it in Settings, next to "
+            "Gemini key, then try again.",
             False,
         ),
         ErrorInfo(
@@ -579,6 +579,21 @@ def _daily_limit() -> ErrorInfo:
         "can use another model.",
         False,
         f"today's Gemini limit is used up ({when[0].lower()}{when[1:-1]})",
+    )
+
+
+def talk_limit() -> ErrorInfo:
+    """Google closes a voice session at any of its limits, without naming it."""
+    try:
+        when = f"If that does not help, today's limit is used up until {_daily_reset()}"
+    except Exception:  # no time-zone data on this computer
+        when = "If that does not help, today's limit is used up until tomorrow"
+    return ErrorInfo(
+        "quota",
+        f"Google's limit for Talk has been reached. Wait a minute and press Talk "
+        f"again. {when}. Typed questions have a limit of their own and may still work.",
+        True,
+        "Google's limit for Talk has been reached",
     )
 
 
@@ -714,6 +729,7 @@ __all__ = [
     "redact",
     "sniff_image_mime",
     "stream_text",
+    "talk_limit",
     "upload_file",
     "usage_from",
     "user_parts",

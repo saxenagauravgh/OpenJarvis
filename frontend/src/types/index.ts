@@ -200,7 +200,10 @@ export interface ChatMessage {
   /** Progress of the expert team on this reply. */
   team?: TeamProgress[];
   /** A settings change proposed with this reply. */
-  action?: AppAction;
+  /** What Jarvis offers to do; nothing happens until a button is pressed. */
+  actions?: AppAction[];
+  /** The one offer that chats before December 2026 kept. */
+  action?: SettingAction;
   finishReason?: FinishReason;
   /** The server's record of this reply; what a thumbs rating refers to. */
   traceId?: string;
@@ -210,6 +213,8 @@ export interface ChatMessage {
   stopped?: boolean;
   /** Said or typed in a live voice session; never read aloud again by the app. */
   live?: boolean;
+  /** How much of a voice reply was only said; the rest was on the board. */
+  spokenChars?: number;
 }
 
 export interface SettingAction {
@@ -225,10 +230,11 @@ export interface SaveAction {
   setting: 'save_answer';
   value: 'this' | 'previous';
   status: 'proposed' | 'applied' | 'dismissed';
-  /** The folder that was asked for; the usual one if there is none. */
-  path?: string;
-  /** *path* as a person would name it. */
-  label?: string;
+  /** The folder it goes to, in full and as a person would name it. */
+  path: string;
+  label: string;
+  /** Why it is not the folder that was asked for, or which others there are. */
+  note?: string;
   /** The file, once it was saved. */
   saved?: { name: string; folder: string };
 }

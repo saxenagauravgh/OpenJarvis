@@ -19,7 +19,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from openjarvis.server import assistants, study_folder
+from openjarvis.server import assistants, saved_files, study_folder
 from openjarvis.server.tutor_knowledge import shelf_of
 
 logger = logging.getLogger("openjarvis.server.tutor")
@@ -33,13 +33,30 @@ MAX_DEPTH = 3
 MAX_FOLDERS = 3000
 #: How alike a folder's name must be to what was asked for, from 0 to 1.
 ALIKE = 0.7
-#: A shorter reply than this only says that something will be saved.
-SHORTEST_ANSWER = 200
 _SKIP = (".app", ".photoslibrary", ".bundle", ".xcodeproj")
 _SKIP_NAMES = {"node_modules", "__pycache__", "venv", "site-packages"}
 _FILLER = re.compile(
     r"\b(?:my|the|folder|folders|directory|wala|wali)\b", re.IGNORECASE
 )
+
+#: "... in Downloads", "... Downloads mein"
+_PLACE_SAID = re.compile(
+    r"\s+(?:in|inside|under|from|of)\s+(?:my\s+|the\s+)?"
+    r"(downloads?|documents?|desktop)\b.*$"
+    r"|\s+(downloads?|documents?|desktop)\s+(?:mein|me|main|ke|ka|में|के|का)\b.*$",
+    re.IGNORECASE,
+)
+_FOLDER_SAID = re.compile(r"\bfolders?\b|फ़ोल्डर|फ़ोल्डर|फोल्डर", re.IGNORECASE)
+_SAVE_SAID = re.compile(
+    r"\b(?:save|export|download|pdf)\b|सेव|पीडीएफ|डाउनलोड", re.IGNORECASE
+)
+_THAT_SAID = re.compile(
+    r"\b(?:this|that|it|last|previous|above|isko|ise|isse|yeh|ye|usko)\b|इसे|इसको|यह|ये",
+    re.IGNORECASE,
+)
+#: What an answer has and "Sure, I will save it" has not.
+_SUBSTANCE = re.compile(r"[$=|#]|\n\s*(?:[-*]|\d+[.)])\s|\\\(|\\\[")
+_LONG_ANSWER = 200
 
 #: For the reply that is written only after the model asked to save it.
 WRITE_FIRST = (
@@ -47,6 +64,23 @@ WRITE_FIRST = (
     "The app is offering to save this reply as a PDF, so do not write about saving "
     "or files. Write only what the PDF should hold, complete, starting with a title."
 )
+
+
+def only_about_files(typed: str) -> bool:
+    """Whether *typed* asks to save an answer or for a folder, and nothing else.
+
+    Such a request is not something to search the web for or to give the experts.
+    """
+    if len(typed) > 160:
+        return False
+    if _FOLDER_SAID.search(typed):
+        return True
+    return bool(_SAVE_SAID.search(typed) and _THAT_SAID.search(typed))
+
+
+def is_answer(text: str) -> bool:
+    """Whether *text* is worth a file, unlike "Sure, I will save it"."""
+    return len(text) >= _LONG_ANSWER or bool(_SUBSTANCE.search(text))
 
 
 def _folder_arguments() -> dict[str, Any]:
@@ -203,33 +237,54 @@ class _Chosen(NamedTuple):
     note: str = ""
 
 
+def _place(said: str) -> str:
+    """ "Downloads" for "my downloads folder", or "" if it is none of the places."""
+    plain = _plain(_FILLER.sub(" ", said)).rstrip("s")
+    return next((p for p in PLACES if _plain(p).rstrip("s") == plain), "")
+
+
+def _search_for(asked: str, inside: str) -> tuple[list[Path], str]:
+    """Folders that *asked* may mean, best first, or why there are none."""
+    if said := _PLACE_SAID.search(asked):
+        inside = _place(said[1] or said[2]) or inside
+        asked = asked[: said.start()]
+    parts = [part.strip() for part in re.split(r"[/\\>]", asked) if part.strip()]
+    home = study_folder._home()
+    if len(parts) > 1 and home.joinpath(*parts).is_dir():
+        # As Jarvis itself names folders: Downloads/Textbooks
+        return [home.joinpath(*parts)], ""
+    if len(parts) > 1 and (place := _place(parts[0])):
+        inside, parts = place, parts[1:]
+    *parents, name = parts or [""]
+    name = _FILLER.sub(" ", name).strip() or name
+    if not parents and (place := _place(name) or ("" if _plain(name) else inside)):
+        return [home / place], ""
+    found = find(name, [inside] if inside else PLACES)
+    within = [f for f in found.folders if _is_within(f, parents)]
+    if within or found.folders:
+        return within or found.folders, ""
+    if found.closed:
+        return [], (
+            f"macOS does not let me look in {' and '.join(found.closed)}. Allow it in "
+            "System Settings, Privacy & Security, Files and Folders, then ask me again."
+        )
+    where = inside or "Downloads, Documents or on the Desktop"
+    return [], f"I could not find a folder called “{name}” in {where}."
+
+
+def _is_within(folder: Path, parents: list[str]) -> bool:
+    return not parents or likeness(parents[-1], folder.parent.name) >= ALIKE
+
+
 def _choose(args: Mapping[str, Any], *, for_saving: bool) -> _Chosen:
     asked = str(args.get("folder") or "").strip()[:300]
-    inside = str(args.get("inside") or "").strip().title()
-    places = [inside] if inside in PLACES else list(PLACES)
-    where = inside if inside in PLACES else "Downloads, Documents or on the Desktop"
-    others: list[Path] = []
     if asked.startswith(("/", "~")):
-        folder = Path(asked)
+        folders = [Path(asked)]
     else:
-        name = _FILLER.sub(" ", asked).strip() or asked
-        place = next((p for p in PLACES if _plain(p) == _plain(name)), "")
-        if place or (not _plain(name) and inside in PLACES):
-            folder = study_folder._home() / (place or inside)
-        else:
-            found = find(name, places)
-            if not found.folders:
-                if found.closed:
-                    return _Chosen(
-                        None,
-                        f"macOS does not let me look in {' and '.join(found.closed)}. "
-                        "Allow it in System Settings, Privacy & Security, Files and "
-                        "Folders, then ask me again.",
-                    )
-                return _Chosen(
-                    None, f"I could not find a folder called “{name}” in {where}."
-                )
-            folder, *others = found.folders
+        folders, problem = _search_for(asked, _place(str(args.get("inside") or "")))
+        if problem:
+            return _Chosen(None, problem)
+    folder, *others = folders
     try:
         folder = study_folder.usable(str(folder), for_saving=for_saving)
     except study_folder.FolderError as exc:
@@ -251,25 +306,28 @@ class Proposal(NamedTuple):
 
 
 def propose_save(args: Mapping[str, Any], *, this: bool) -> Proposal:
-    """Offer to save this reply, or the one before it. Reads folder names."""
-    action = {"setting": "save_answer", "value": "this" if this else "previous"}
-    note = ""
+    """Offer to save this reply, or the one before it. Reads folder names.
+
+    The offer always names the folder, and the file goes there and nowhere else.
+    """
+    folder, note = saved_files.usual_folder(), ""
     if str(args.get("folder") or "").strip():
         chosen = _choose(args, for_saving=True)
         note = chosen.note
         if chosen.folder:
-            action |= {
-                "path": str(chosen.folder),
-                "label": study_folder.shown(str(chosen.folder)),
-            }
+            folder = chosen.folder
         else:
-            note += " You can still save it in your usual folder."
-    if this:
-        # Anything said here would end up in the PDF.
-        return Proposal(action, "")
-    return Proposal(
-        action, f"Press Save to keep my last answer as a PDF. {note}".strip()
-    )
+            note += " So it would go to your usual folder."
+    action = {
+        "setting": "save_answer",
+        "value": "this" if this else "previous",
+        "path": str(folder),
+        "label": study_folder.shown(str(folder)),
+        "note": note,
+    }
+    # Beside a new answer nothing is said: it would end up in the PDF.
+    spoken = "" if this else f"Press Save to keep my last answer as a PDF. {note}"
+    return Proposal(action, spoken.strip())
 
 
 def propose_folder(
@@ -313,13 +371,14 @@ def propose_folder(
 __all__ = [
     "FOLDER_TOOL",
     "SAVE_TOOL",
-    "SHORTEST_ANSWER",
     "TOOLS",
     "WRITE_FIRST",
     "Proposal",
     "declarations",
     "find",
     "likeness",
+    "is_answer",
+    "only_about_files",
     "propose_folder",
     "propose_save",
 ]

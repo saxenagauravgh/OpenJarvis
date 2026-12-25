@@ -36,6 +36,8 @@ from tests.server.test_tutor_routes import (  # noqa: E402, F401
 
 #: Offered in every reply that may call functions.
 FILES = ["save_as_pdf", "follow_study_folder"]
+#: With web text or the experts' drafts in front of it.
+SAVE_ONLY = ["save_as_pdf"]
 
 HIT = {
     "title": "JEE dates",
@@ -204,7 +206,7 @@ def test_always_searches_only_the_latest_typed_question(client, gemini, ollama, 
     call = gemini.calls[0]
     assert "The exam is in April." in call["config"].system_instruction
     # Web text is present, so nothing can be called.
-    assert declared(call) == []
+    assert declared(call) == SAVE_ONLY
 
 
 def test_auto_search_makes_a_second_reply_without_functions(
@@ -224,7 +226,7 @@ def test_auto_search_makes_a_second_reply_without_functions(
     assert [q for q, _ in web.calls] == ["jee 2027 date"]
     first, second = gemini.calls
     assert declared(first) == ["change_app_setting", "web_search", *FILES]
-    assert declared(second) == []
+    assert declared(second) == SAVE_ONLY
     assert HIT["body"] not in first["config"].system_instruction
     assert HIT["body"] in second["config"].system_instruction
     assert "function_response" not in str(second["contents"])
@@ -307,7 +309,7 @@ def test_failure_after_a_search_falls_back_with_the_results(
         "done",
     ]
     assert len(web.calls) == 1
-    assert declared(gemini.calls[-1]) == []
+    assert declared(gemini.calls[-1]) == SAVE_ONLY
     assert HIT["body"] in gemini.calls[-1]["config"].system_instruction
 
 
@@ -390,7 +392,9 @@ def test_one_subject_gets_an_expert_a_solver_and_a_checker(client, team, ollama)
     assert events[-2][1] == {"text": "checker answer"}
     assert events[-1][1]["usage"]["total_tokens"] == 15
     assert sorted(team.roles) == ["checker", "physics", "solver"]
-    assert all(declared(c) == [] for c in team.calls)
+    *experts, checker = team.calls
+    assert all(declared(c) == [] for c in experts)
+    assert declared(checker) == SAVE_ONLY
     checked = team.calls[-1]["config"].system_instruction
     assert "physics answer" in checked and "solver answer" in checked
     assert "PERSONA-MARKER" in checked

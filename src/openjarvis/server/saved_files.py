@@ -43,6 +43,8 @@ class FolderRequest(BaseModel):
 
 class ShowRequest(BaseModel):
     name: str = Field(min_length=1, max_length=300)
+    #: As :func:`save` gave it back.
+    folder: str = Field("", max_length=2000)
 
 
 def _state_file() -> Path:
@@ -68,14 +70,17 @@ def saved_here() -> frozenset[str]:
     return frozenset(_state()[1])
 
 
-def _folder() -> Path:
-    """The chosen folder, or Documents/Jarvis if none was chosen."""
-    chosen = _state()[0]
-    if chosen:
-        return study_folder.usable(chosen, for_saving=True)
-    folder = study_folder._home() / "Documents" / "Jarvis"
-    folder.mkdir(parents=True, exist_ok=True)
-    return folder.resolve()
+def usual_folder() -> Path:
+    """Where files go if no other folder is named. It may not exist yet."""
+    return Path(_state()[0] or study_folder._home() / "Documents" / "Jarvis")
+
+
+def _folder(asked: str) -> Path:
+    """The folder that was *asked* for, or the usual one."""
+    folder = Path(asked) if asked else usual_folder()
+    if folder == study_folder._home() / "Documents" / "Jarvis":
+        folder.mkdir(parents=True, exist_ok=True)
+    return study_folder.usable(str(folder), for_saving=True)
 
 
 def file_name(title: str) -> str:
@@ -92,18 +97,24 @@ def write_new(folder: Path, name: str, data: bytes) -> Path:
         ending = "" if number == 1 else f" ({number})"
         path = folder / f"{name}{ending}.pdf"
         try:
-            with open(path, "xb") as out:
-                out.write(data)
-            return path
+            out = open(path, "xb")
         except FileExistsError:
             continue
+        try:
+            with out:
+                out.write(data)
+        except OSError:
+            # A full disk: half a PDF is worse than none.
+            path.unlink(missing_ok=True)
+            raise
+        return path
     raise OSError("too many files of this name")
 
 
 @router.get("")
 def where() -> dict[str, Any]:
-    """The folder that was chosen, or the one that would be made."""
-    return {"folder": study_folder.shown(_state()[0]) or "Documents/Jarvis"}
+    """Where files go if no other folder is named."""
+    return {"folder": study_folder.shown(str(usual_folder()))}
 
 
 @router.post("/folder")
@@ -118,15 +129,20 @@ def choose(body: FolderRequest) -> dict[str, Any]:
 
 
 @router.post("")
-def save(file: UploadFile = File(...), title: str = Form("")) -> dict[str, Any]:
+def save(
+    file: UploadFile = File(...),
+    title: str = Form("", max_length=1000),
+    folder: str = Form("", max_length=2000),
+) -> dict[str, Any]:
+    """Save a PDF in *folder*, or in the usual one."""
     data = file.file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise HTTPException(status_code=413, detail="This PDF is too large to save.")
     if not data.startswith(b"%PDF-"):
         raise HTTPException(status_code=415, detail="Only PDF files can be saved.")
     try:
-        folder = _folder()
-        path = write_new(folder, file_name(title), data)
+        place = _folder(folder)
+        path = write_new(place, file_name(title), data)
     except study_folder.FolderError as exc:
         raise HTTPException(
             status_code=409, detail=f"{exc} Choose another folder for your files."
@@ -145,14 +161,18 @@ def save(file: UploadFile = File(...), title: str = Form("")) -> dict[str, Any]:
         ) from None
     chosen, files = _state()
     _remember(chosen, [*files, str(path)])
-    return {"name": path.name, "folder": study_folder.shown(str(folder))}
+    return {"name": path.name, "folder": study_folder.shown(str(place))}
 
 
 @router.post("/show")
 def show(body: ShowRequest) -> dict[str, bool]:
     """Show a file that was saved here in Finder, or in the file manager."""
+    wanted = (body.folder, body.name)
     saved = (Path(file) for file in reversed(_state()[1]))
-    path = next((file for file in saved if file.name == body.name), None)
+    path = next(
+        (f for f in saved if (study_folder.shown(str(f.parent)), f.name) == wanted),
+        None,
+    )
     if path is None or not path.is_file():
         raise HTTPException(status_code=404, detail="That file is no longer there.")
     if sys.platform == "darwin":

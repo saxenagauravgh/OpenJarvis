@@ -77,6 +77,28 @@ def _home() -> Path:
     return Path.home().resolve()
 
 
+def _as_on_disk(folder: Path) -> Path:
+    """*folder* with the capital letters that it has on the disk.
+
+    A Mac finds ``~/library`` too, and then it must be known for what it is.
+    """
+    if sys.platform != "darwin":
+        return folder
+    import fcntl
+
+    try:
+        opened = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return folder
+    try:
+        name = fcntl.fcntl(opened, fcntl.F_GETPATH, bytes(1024))
+    except OSError:
+        return folder
+    finally:
+        os.close(opened)
+    return Path(os.fsdecode(name.rstrip(b"\0"))) if name.strip(b"\0") else folder
+
+
 def _in_cloud_drive(inside: tuple[str, ...]) -> bool:
     """Whether a path in the home folder is a folder *within* a cloud drive."""
     # Library / CloudStorage / GoogleDrive-name / My Drive / JEE
@@ -98,7 +120,7 @@ def usable(path: str, *, for_saving: bool = False) -> Path:
     have nothing to do with studying. Saving a new file in Documents is fine.
     """
     try:
-        folder = Path(path).expanduser().resolve(strict=True)
+        folder = _as_on_disk(Path(path).expanduser().resolve(strict=True))
     except (OSError, RuntimeError, ValueError):
         raise FolderError("That folder could not be found.") from None
     if not folder.is_dir():
@@ -115,7 +137,8 @@ def usable(path: str, *, for_saving: bool = False) -> Path:
                 "such as JEE, and choose that."
             )
         private = any(part.startswith(".") for part in inside)
-        if private or (inside[0] == "Library" and not _in_cloud_drive(inside)):
+        library = inside[0].lower() == "library"
+        if private or (library and not _in_cloud_drive(inside)):
             raise FolderError("That folder belongs to the system. Choose another one.")
         return folder
     if sys.platform == "win32":

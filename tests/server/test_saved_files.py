@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -32,9 +33,10 @@ def client(home):
     return TestClient(app)
 
 
-def save(client, title="Laws of motion", data=PDF):
+def save(client, title="Laws of motion", data=PDF, folder=""):
     files = {"file": ("page.pdf", data, "application/pdf")}
-    return client.post("/v1/saved-files", data={"title": title}, files=files)
+    form = {"title": title, "folder": str(folder)}
+    return client.post("/v1/saved-files", data=form, files=files)
 
 
 def test_the_first_file_goes_to_a_folder_of_its_own(client, home):
@@ -67,6 +69,48 @@ def test_a_chosen_folder_is_used_from_then_on(client, home):
     )
     assert chosen.json() == {"folder": "Downloads/Textbooks"}
     assert save(client).json()["folder"] == "Downloads/Textbooks"
+
+
+def test_a_named_folder_is_for_this_file_only(client, home):
+    folder = home / "Downloads" / "Textbooks"
+    folder.mkdir(parents=True)
+    assert save(client, folder=folder).json()["folder"] == "Downloads/Textbooks"
+    assert save(client).json()["folder"] == "Documents/Jarvis"
+    usual = home / "Documents" / "Jarvis"
+    assert save(client, folder=usual).json()["name"] == "Laws of motion (2).pdf"
+    assert save(client, folder=home / ".ssh").status_code == 409
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac ignores the case")
+def test_capital_letters_do_not_open_a_private_folder(client, home):
+    (home / "Library" / "Mail").mkdir(parents=True)
+    (home / "Documents" / "JEE").mkdir()
+    for path in ("library", "library/Mail", "LIBRARY/mail"):
+        with pytest.raises(study_folder.FolderError):
+            study_folder.usable(str(home / path), for_saving=True)
+    asked = home / "documents" / "jee"
+    assert study_folder.usable(str(asked)) == home / "Documents" / "JEE"
+
+
+def test_half_a_file_is_not_left_behind(home, monkeypatch):
+    class Full:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def write(self, _):
+            raise OSError(28, "No space left on device")
+
+    def full(path, mode):
+        Path(path).touch(exist_ok=False)
+        return Full()
+
+    monkeypatch.setattr(saved_files, "open", full, raising=False)
+    with pytest.raises(OSError):
+        saved_files.write_new(home, "Laws", PDF)
+    assert not list(home.glob("*.pdf"))
 
 
 @pytest.mark.parametrize("path", ["", ".ssh", "Library", "missing"])
@@ -126,9 +170,12 @@ def test_only_files_saved_here_are_shown_in_finder(client, home, monkeypatch):
     )
     (home / "Documents" / "secret.pdf").write_bytes(PDF)
     show = "/v1/saved-files/show"
-    assert client.post(show, json={"name": "secret.pdf"}).status_code == 404
+    secret = {"name": "secret.pdf", "folder": "Documents"}
+    assert client.post(show, json=secret).status_code == 404
     save(client)
-    assert client.post(show, json={"name": "Laws of motion.pdf"}).status_code == 200
+    laws = {"name": "Laws of motion.pdf", "folder": "Documents/Jarvis"}
+    assert client.post(show, json={**laws, "folder": "Desktop"}).status_code == 404
+    assert client.post(show, json=laws).status_code == 200
     path = home / "Documents" / "Jarvis" / "Laws of motion.pdf"
     assert started == [["/usr/bin/open", "-R", str(path)]]
 

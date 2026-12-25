@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -462,7 +463,9 @@ def test_files_and_folders_are_offered_aloud(client, gemini, tmp_path, monkeypat
         # Nothing is on the board in this turn: it means the answer before.
         session.push(tool("save_as_pdf", save, "a"))
         assert event(ws)["value"] == "previous"
-        session.push(server(model_turn=audio(b"aa")), done())
+        wait_until(lambda: len(session.responses) == 1)
+        # The call ends one part of the turn, what is said about it the other.
+        session.push(done(), server(model_turn=audio(b"aa")), done())
         assert ws.receive_bytes() == b"aa"
         assert event(ws)["type"] == "turn_complete"
         session.push(tool("show_on_board", {"markdown": "F = ma"}, "b"))
@@ -476,6 +479,41 @@ def test_files_and_folders_are_offered_aloud(client, gemini, tmp_path, monkeypat
         wait_until(lambda: len(session.responses) == 4)
     assert "Press Save" in session.responses[0].response["result"]
     assert "Press Apply" in session.responses[3].response["result"]
+
+
+def test_speech_goes_on_while_macos_asks_about_a_folder(client, gemini, monkeypatch):
+    answered = threading.Event()
+
+    def asking(args, assistant):
+        answered.wait(10)
+        return live_session.tutor_actions.Proposal(None, "Not found.")
+
+    monkeypatch.setattr(live_session.tutor_actions, "propose_folder", asking)
+    with client.websocket_connect(URL) as ws:
+        ready(ws)
+        session = gemini.sessions[0]
+        session.push(tool("follow_study_folder", {"folder": "JEE"}, "d"))
+        session.push(server(model_turn=audio(b"aa")))
+        assert ws.receive_bytes() == b"aa"
+        assert not session.responses
+        answered.set()
+        wait_until(lambda: len(session.responses) == 1)
+
+
+@pytest.mark.parametrize(
+    ("folder", "said"),
+    [
+        ({"path": ""}, "no files"),
+        ({"path": "/x", "checking": True, "checked": ""}, "still being read"),
+        (
+            {"path": "/x", "checking": False, "checked": "1", "problem": "It is gone."},
+            "It is gone.",
+        ),
+    ],
+)
+def test_talk_says_why_there_is_nothing_to_read(monkeypatch, folder, said):
+    monkeypatch.setattr(study_folder, "status", lambda shelf: folder)
+    assert said in live_session._why_no_files("upload")
 
 
 def test_board_is_capped_and_empty_or_unknown_calls_show_nothing(client, gemini):
@@ -707,6 +745,8 @@ def test_close_codes_are_classified():
     assert code(ConnectionClosedError(Close(1011, "quota"), None)) == "quota"
     assert code(closed_error(1013)) == "busy"
     assert code(closed_error(429)) == "quota"
+    limit = live_session.classify(ConnectionClosedError(Close(1011, "quota"), None))
+    assert "limit for Talk" in limit.message
     assert code(TimeoutError()) == "network"
 
 
@@ -1010,7 +1050,7 @@ def test_voice_says_so_when_nothing_is_uploaded(client, gemini, monkeypatch):
         session.push(tool("read_study_material", {"request": "notes"}, "r1"))
         wait_until(lambda: len(session.responses) == 1)
 
-    assert "No files" in session.responses[0].response["error"]
+    assert "no files" in session.responses[0].response["error"]
 
 
 @pytest.mark.parametrize("tutor", [True, False])

@@ -20,7 +20,7 @@ import { SpeakMessageButton } from './SpeakMessageButton';
 import { FeedbackButtons } from './FeedbackButtons';
 import { ImproveAnswer } from './ImproveAnswer';
 import { MessageError, MessageNotices, MessageOutcome } from './MessageStatus';
-import { ActionCard } from './ActionCard';
+import { ActionCards } from './ActionCard';
 import { SearchStatus, SourceList, StudySourceList, TeamStatus } from './WebProgress';
 import type { ChatMessage } from '../../types';
 import { useAppStore } from '../../lib/store';
@@ -145,12 +145,12 @@ function ScrollTable({ node: _node, ...props }: any) {
 }
 
 /** Save the answer in the user's folder, and print it. */
-function PaperButtons({ messageId, live }: { messageId: string; live?: boolean }) {
+function PaperButtons({ messageId }: { messageId: string }) {
   const [saving, setSaving] = useState(false);
   const save = async () => {
     const title = titleFor(useAppStore.getState().messages, messageId);
     setSaving(true);
-    await announceSaved(saveAnswers(title, [{ messageId, boardOnly: live }]));
+    await announceSaved(saveAnswers(title, [{ messageId }]));
     setSaving(false);
   };
   const print = () => {
@@ -234,6 +234,15 @@ export function MessageBubble({ message, isLive = false, onRetry, onContinue }: 
     () => normalizeMathDelimiters(stripThinkTags(message.content)),
     [message.content],
   );
+  // A voice reply: what was only said, and what was on the board. Paper gets the board.
+  const parts = useMemo(() => {
+    const said = message.spokenChars ?? 0;
+    if (!said) return [{ text: cleanContent, spoken: false }];
+    return [
+      { text: message.content.slice(0, said), spoken: true },
+      { text: normalizeMathDelimiters(message.content.slice(said)), spoken: false },
+    ];
+  }, [cleanContent, message.content, message.spokenChars]);
 
   // Build a ref→source lookup once per render. Memoized so the rehype plugin
   // identity stays stable until the source list actually changes.
@@ -327,26 +336,31 @@ export function MessageBubble({ message, isLive = false, onRetry, onContinue }: 
       {/* Assistant message */}
       {cleanContent && (
         <div className="prose max-w-none" data-answer-content>
-          <AnswerSource.Provider value={{ markdown: cleanContent, isLive }}>
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm, remarkMath]}
-              rehypePlugins={rehypePlugins}
-              components={{
-                ...autoDirComponents,
-                pre: AnswerPre,
-                table: ScrollTable,
-              }}
-            >
-              {cleanContent}
-            </ReactMarkdown>
-          </AnswerSource.Provider>
+          {parts.map(({ text, spoken }) => {
+            const written = (
+              <AnswerSource.Provider key={String(spoken)} value={{ markdown: text, isLive }}>
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm, remarkMath]}
+                  rehypePlugins={rehypePlugins}
+                  components={{
+                    ...autoDirComponents,
+                    pre: AnswerPre,
+                    table: ScrollTable,
+                  }}
+                >
+                  {text}
+                </ReactMarkdown>
+              </AnswerSource.Provider>
+            );
+            return spoken ? <div key="spoken" data-spoken>{written}</div> : written;
+          })}
         </div>
       )}
 
       <SourceList sources={message.webSources} />
       <StudySourceList sources={message.studySources} />
 
-      {message.action && !isLive && <ActionCard message={message} />}
+      {!isLive && <ActionCards message={message} />}
       {message.error && (
         <MessageError
           error={message.error}
@@ -359,7 +373,7 @@ export function MessageBubble({ message, isLive = false, onRetry, onContinue }: 
       {cleanContent && (
         <div className="flex items-center gap-2 mt-1.5">
           <CopyMessageButton content={cleanContent} />
-          {!isLive && <PaperButtons messageId={message.id} live={message.live} />}
+          {!isLive && <PaperButtons messageId={message.id} />}
           {!isLive && <FeedbackButtons message={message} />}
           {!isLive && message.rating === 'down' && <ImproveAnswer message={message} />}
           {!isLive && (

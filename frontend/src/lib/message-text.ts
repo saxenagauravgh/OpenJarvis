@@ -24,16 +24,19 @@ export function isFenceClosed(block: string): boolean {
 export function normalizeMathDelimiters(text: string): string {
   // Drawings and graph descriptions must reach their renderers untouched.
   const blocks: string[] = [];
+  const code: string[] = [];
   return text
     .replace(FENCE, (block: string, _all: string, _fence: string, lang: string) =>
       /^(?:svg|plot)$/i.test(lang) ? `\u0000${blocks.push(block) - 1}\u0000` : block,
     )
     .replace(/\\\[([\s\S]+?)\\\]/g, (_m, expr: string) => `$$${expr}$$`)
     .replace(/\\\(([\s\S]+?)\\\)/g, (_m, expr: string) => `$${expr}$`)
+    .replace(FENCE, (block: string) => `\u0001${code.push(block) - 1}\u0001`)
     .replace(
       /^([ \t]*)\$\$([^$\n]+)\$\$[ \t]*$/gm,
       (_m, indent: string, expr: string) => `${indent}$$\n${indent}${expr.trim()}\n${indent}$$`,
     )
+    .replace(/\u0001(\d+)\u0001/g, (_m, i: string) => code[Number(i)])
     .replace(/\u0000(\d+)\u0000/g, (_m, i: string) => blocks[Number(i)]);
 }
 

@@ -1,5 +1,5 @@
 /** What comes with a proposal besides its setting and value. */
-const NAMES = ['label', 'path', 'assistant', 'assistantName', 'replaces', 'previous'] as const;
+const NAMES = ['label', 'path', 'assistant', 'assistantName', 'replaces', 'previous', 'note'] as const;
 
 export type ActionDetails = Partial<Record<(typeof NAMES)[number], string>>;
 

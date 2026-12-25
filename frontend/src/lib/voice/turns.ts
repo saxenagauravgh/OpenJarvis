@@ -5,8 +5,8 @@
  * the caller applies the changes.
  */
 import { addQuery, mergeSources, mergeStudySources } from '../chat/web';
-import { parseAction } from '../setting-actions';
-import type { ChatMessage, StudySource, WebSource } from '../../types';
+import { addAction, parseAction } from '../setting-actions';
+import type { AppAction, ChatMessage, StudySource, WebSource } from '../../types';
 import type { ServerMessage } from './protocol';
 
 export type TurnEvent =
@@ -44,6 +44,7 @@ interface Turn {
   webSearches?: string[];
   webSources?: WebSource[];
   studySources?: StudySource[];
+  actions?: AppAction[];
   stopped?: boolean;
   done?: boolean;
 }
@@ -66,10 +67,14 @@ export function composeReply(spoken: string, boards: Turn['boards']): string {
     const heading = title.replace(/\s+/g, ' ').trim();
     return [heading && `### ${heading}`, markdown.trim()].filter(Boolean).join('\n\n');
   });
-  const said = spoken.trim();
-  // The line lets a PDF leave out what was only said.
-  return [said, said && parts.length && '---', ...parts].filter(Boolean).join('\n\n');
+  return [spoken.trim(), ...parts].filter(Boolean).join('\n\n');
 }
+
+/** The text of a turn, and how much of it was only said. */
+const written = ({ spoken, boards }: Turn): Partial<ChatMessage> => ({
+  content: composeReply(spoken, boards),
+  ...(boards.length && spoken.trim() ? { spokenChars: spoken.trim().length } : {}),
+});
 
 export function reduceTurns(
   state: TurnsState,
@@ -166,7 +171,7 @@ export function reduceTurns(
     if (event.role === 'assistant') {
       turn.spoken += event.delta;
       if (!turn.assistantId && !turn.spoken.trim()) return save();
-      reply({ content: composeReply(turn.spoken, turn.boards), ...searchOver() });
+      reply({ ...written(turn), ...searchOver() });
       return save();
     }
     if (turn.stopped && turn.assistantId) {
@@ -188,7 +193,7 @@ export function reduceTurns(
     );
     if (known || !(event.title.trim() || event.markdown.trim())) return { state, changes };
     turn.boards = [...turn.boards, { title: event.title, markdown: event.markdown }];
-    reply({ content: composeReply(turn.spoken, turn.boards), ...searchOver() });
+    reply({ ...written(turn), ...searchOver() });
     return save();
   }
 
@@ -223,7 +228,8 @@ export function reduceTurns(
   if (event.type === 'action') {
     const action = parseAction(event.setting, event.value, event.details);
     if (!action) return { state, changes };
-    reply({ action });
+    turn.actions = addAction(turn.actions, action);
+    reply({ actions: turn.actions });
     return save();
   }
 

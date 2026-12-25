@@ -5,8 +5,9 @@ import { streamTutorChat, type TutorChatRequest } from '../sse';
 import { fetchSavings } from '../api';
 import { buildTutorHistory } from './history';
 import { addQuery, mergeSources, requestOptions, tutorChoices, updateTeam } from './web';
-import { parseAction } from '../setting-actions';
+import { addAction, parseAction } from '../setting-actions';
 import type {
+  AppAction,
   ChatAttachment,
   ChatMessage,
   FinishReason,
@@ -205,6 +206,7 @@ async function streamReply(
   let webSources: WebSource[] = [];
   let studySources: StudySource[] | undefined;
   let team: TeamProgress[] = [];
+  let actions: AppAction[] | undefined;
   const { settings, adultConfirmed, activeAssistantId } = useAppStore.getState();
   const options = requestOptions(
     question.choices ?? tutorChoices(settings),
@@ -262,7 +264,10 @@ async function streamReply(
         store.patchMessage(convId, reply.id, { content, notices: [...notices] });
       } else if (event.type === 'action') {
         const action = parseAction(event.setting, event.value, event.details);
-        if (action) store.patchMessage(convId, reply.id, { content, action });
+        if (action) {
+          actions = addAction(actions, action);
+          store.patchMessage(convId, reply.id, { content, actions });
+        }
       } else if (event.type === 'done') {
         finishReason = event.finishReason;
         usage = event.usage;

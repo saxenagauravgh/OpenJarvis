@@ -27,8 +27,8 @@ followed by a new ``meta``. The persona comes from the server alone.
 ``webSearch`` is ``"auto"`` (default: a Gemini model may ask for one search,
 after which it answers again), ``"always"`` (the latest typed question is
 searched first) or ``"off"``. A reply that has web text in its instructions
-declares no functions. ``team: true`` has experts draft the answer and a lead
-checker write it; both need a Gemini model.
+declares no function but the offer to save it. ``team: true`` has experts draft
+the answer and a lead checker write it; both need a Gemini model.
 """
 
 from __future__ import annotations
@@ -303,9 +303,8 @@ def _saves_this_reply(
         return True
     if args.get("what") != "this_answer":
         return False
-    # "Sure, I will save it." is not what they want in the file.
-    said = len("".join(answer))
-    return said == 0 or said >= tutor_actions.SHORTEST_ANSWER
+    said = "".join(answer)
+    return not said or tutor_actions.is_answer(said)
 
 
 def _without_images(messages: list[Message]) -> list[Message]:
@@ -626,6 +625,13 @@ async def _tutor_events(
     # Set once web text is in the instructions, or the model's search is used up.
     no_functions = False
     team_wanted = options.team
+    if tutor_actions.only_about_files(typed_now) and not links:
+        # "Save this in my JEE folder" is not a question.
+        search_first = team_wanted = False
+        may_search = options.web_search != "off"
+    #: What the model asked to be done with this reply, once it is written.
+    saving: Optional[dict[str, Any]] = None
+    written_first = False
     # While the checker is answering: the messages without the experts' drafts.
     unchecked: Optional[list[Message]] = None
     team_usage = dict(_ZERO_USAGE)
@@ -729,8 +735,6 @@ async def _tutor_events(
         finish_reason = "stop"
         usage = dict(team_usage)
         first_token_at = 0.0
-        #: What the model asked to be done with this reply, once it is written.
-        saving: Optional[dict[str, Any]] = None
         try:
             while True:
                 functions: list[dict[str, Any]] = []
@@ -739,10 +743,17 @@ async def _tutor_events(
                         functions.append(tutor_settings.declaration())
                     if may_search:
                         functions.append(tutor_search.declaration())
-                    if saving is None:
-                        functions += await asyncio.to_thread(
-                            tutor_actions.declarations, options.assistant
-                        )
+                if candidate.provider == "gemini" and saving is None:
+                    files = await asyncio.to_thread(
+                        tutor_actions.declarations, options.assistant
+                    )
+                    # A web page must not be able to point at a folder to read.
+                    bare = checking or no_functions
+                    functions += [
+                        f
+                        for f in files
+                        if not bare or f["name"] == tutor_actions.SAVE_TOOL
+                    ]
                 declared = {f["name"] for f in functions}
                 wanted: Optional[str] = None
                 finish_reason = "stop"
@@ -806,9 +817,10 @@ async def _tutor_events(
                 if finish_reason == "blocked":
                     break
                 if wanted is None:
-                    if saving is None or answer:
+                    if saving is None or answer or written_first:
                         break
                     # It asked to save a reply that it has not written yet.
+                    written_first = True
                     messages = add_to_system(messages, tutor_actions.WRITE_FIRST)
                     continue
                 may_search = False

@@ -14,16 +14,17 @@ describe('parseAction', () => {
     expect(parseAction('toString', 'x')).toBeUndefined();
   });
 
-  it('reads an offer to save, with a folder only when it is complete', () => {
-    expect(parseAction('save_answer', 'previous')).toEqual({
+  it('reads an offer to save only when it names the folder', () => {
+    const folder = { path: '/Users/me/JEE', label: 'JEE' };
+    expect(parseAction('save_answer', 'previous', { ...folder, note: '' })).toEqual({
       setting: 'save_answer',
       value: 'previous',
       status: 'proposed',
+      ...folder,
     });
-    const folder = { path: '/Users/me/JEE', label: 'JEE' };
-    expect(parseAction('save_answer', 'this', folder)).toMatchObject(folder);
-    expect(parseAction('save_answer', 'this', { path: '/etc' })).not.toHaveProperty('path');
-    expect(parseAction('save_answer', 'everything')).toBeUndefined();
+    expect(parseAction('save_answer', 'this', { ...folder, note: 'Why' })).toHaveProperty('note');
+    expect(parseAction('save_answer', 'this', { path: '/etc' })).toBeUndefined();
+    expect(parseAction('save_answer', 'everything', folder)).toBeUndefined();
   });
 
   it('reads a folder only when it says which one and for whom', () => {

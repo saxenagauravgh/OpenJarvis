@@ -1,20 +1,14 @@
-import { useAppStore } from '../../lib/store';
 import { actionLabel, applyAction, undoAction } from '../../lib/setting-actions';
-import type { ChatMessage, SettingAction } from '../../types';
+import type { SettingAction } from '../../types';
 
 /** A proposed settings change, applied only when the user presses Apply. */
 export function SettingActionCard({
-  message,
   action,
+  store: save,
 }: {
-  message: ChatMessage;
   action: SettingAction;
+  store: (next: SettingAction) => void;
 }) {
-  const activeId = useAppStore((s) => s.activeId);
-  const patchMessage = useAppStore((s) => s.patchMessage);
-  if (!activeId) return null;
-
-  const save = (next: SettingAction) => patchMessage(activeId, message.id, { action: next });
   const button = 'hud-pill px-3 py-1 rounded-full text-xs cursor-pointer';
   const outline = { border: '1px solid var(--color-border)', color: 'var(--color-text)' };
 

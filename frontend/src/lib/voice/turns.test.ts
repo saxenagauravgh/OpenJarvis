@@ -60,8 +60,10 @@ describe('reduceTurns', () => {
     const board: TurnEvent = { type: 'board', turnId: '1', title: "Newton's law", markdown: '$$F = ma$$' };
     const chat = run([said('1', 'Look.'), board, board, said('1', ' See?')]);
     expect(brief(chat)).toEqual([
-      ['assistant', "Look. See?\n\n---\n\n### Newton's law\n\n$$F = ma$$"],
+      ['assistant', "Look. See?\n\n### Newton's law\n\n$$F = ma$$"],
     ]);
+    expect(chat[0].content.slice(chat[0].spokenChars)).toMatch(/^\s+### Newton's law/);
+    expect(run([board])[0].spokenChars).toBeUndefined();
     expect(composeReply('', [{ title: '', markdown: 'x' }])).toBe('x');
   });
 
@@ -75,7 +77,9 @@ describe('reduceTurns', () => {
     });
     expect(run([action('api_key', 'x'), action('theme', 'neon')])).toEqual([]);
     const [reply] = run([action('theme', 'dark'), said('1', 'Shall I?')]);
-    expect(reply.action).toEqual({ setting: 'theme', value: 'dark', status: 'proposed' });
+    expect(reply.actions).toEqual([{ setting: 'theme', value: 'dark', status: 'proposed' }]);
+    const both = [action('theme', 'dark'), action('font_size', 'large'), action('theme', 'dark')];
+    expect(run(both)[0].actions?.map((a) => a.setting)).toEqual(['theme', 'font_size']);
     expect(reply.content).toBe('Shall I?');
   });
 

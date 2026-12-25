@@ -10,7 +10,12 @@ import pytest
 pytest.importorskip("fastapi")
 pytest.importorskip("google.genai")
 
-from openjarvis.server import assistants, study_folder, tutor_actions  # noqa: E402
+from openjarvis.server import (  # noqa: E402
+    assistants,
+    saved_files,
+    study_folder,
+    tutor_actions,
+)
 from tests.server.test_tutor_routes import (  # noqa: E402, F401
     LITE,
     app,
@@ -39,6 +44,7 @@ def home(tmp_path, monkeypatch):
         (place / folder).mkdir(parents=True)
     monkeypatch.setattr(study_folder, "_home", lambda: place)
     monkeypatch.setattr(study_folder, "DEFAULT_CONFIG_DIR", tmp_path / "config")
+    monkeypatch.setattr(saved_files, "DEFAULT_CONFIG_DIR", tmp_path / "config")
     return place
 
 
@@ -60,6 +66,24 @@ def test_a_misheard_name_finds_the_folder(home, said):
     assert offer.action["value"] == str(home / "Downloads" / "Textbooks")
     assert offer.action["label"] == "Downloads/Textbooks"
     assert "Press Apply" in offer.spoken
+
+
+@pytest.mark.parametrize(
+    ("said", "found"),
+    [
+        ("Downloads/Textbooks", "Downloads/Textbooks"),
+        ("downloads/textbooks", "Downloads/Textbooks"),
+        ("Textbooks/Physics", "Downloads/Textbooks/Physics"),
+        ("Textbooks in Downloads", "Downloads/Textbooks"),
+        ("Textbooks in my downloads folder", "Downloads/Textbooks"),
+        ("tecbook downloads mein", "Downloads/Textbooks"),
+        ("Downloads > Textbooks", "Downloads/Textbooks"),
+    ],
+)
+def test_a_folder_is_found_by_the_way_it_is_said(said, found):
+    label = folder(said, "unknown").action["label"]
+    # Only a Mac says how the letters are on the disk.
+    assert label.casefold() == found.casefold()
 
 
 def test_the_nearest_name_wins_and_others_are_named(home):
@@ -190,6 +214,64 @@ def test_a_call_before_any_text_makes_it_write_first(client, gemini):
     assert "will be saved" in str(second["config"].system_instruction)
     assert said(events) == LONG
     assert of(events, "action")[0]["value"] == "this"
+
+
+def test_a_short_answer_is_still_the_one_to_save(client, gemini):
+    short = "Kinetic energy is $\\frac12 mv^2$."
+    gemini.scripts[LITE] = [call(SAVE, {"what": "this_answer"}, short)]
+    events = ask(client, model=LITE, messages=EARLIER)
+    assert of(events, "action")[0]["value"] == "this"
+
+
+def test_a_model_that_never_writes_is_not_asked_for_ever(client, gemini):
+    gemini.scripts[LITE] = [call(SAVE, {"what": "this_answer"})]
+    events = ask(client, model=LITE)
+    assert len(gemini.calls) <= 4
+    assert events[-1][0] == "error" and not of(events, "action")
+
+
+def test_the_offer_survives_a_change_of_model(client, gemini):
+    from tests.server.test_tutor_routes import MODEL, api_error
+
+    failing = Scripted([call(SAVE, {"what": "this_answer"})], [api_error(503)])
+    gemini.scripts[MODEL] = failing
+    gemini.scripts[LITE] = [chunk(LONG, finish="STOP")]
+    events = ask(client)
+    assert said(events) == LONG
+    assert of(events, "action")[0]["value"] == "this"
+
+
+@pytest.mark.parametrize("mode", [{"webSearch": "always"}, {"team": True}])
+def test_a_request_to_save_is_not_searched_or_given_to_experts(client, gemini, mode):
+    gemini.scripts[LITE] = [call(SAVE, {"what": "previous_answer"})]
+    events = ask(client, model=LITE, messages=EARLIER, **mode)
+    assert not of(events, "searching") and not of(events, "team")
+    assert of(events, "action")[0]["value"] == "previous"
+
+
+def test_a_folder_that_is_missing_is_said_on_the_card(client, gemini):
+    args = {"what": "this_answer", "folder": "Chemistry", "inside": "Documents"}
+    gemini.scripts[LITE] = [call(SAVE, args, LONG)]
+    [action] = of(ask(client, model=LITE), "action")
+    assert action["label"] == "Documents/Jarvis"
+    assert "could not find" in action["note"]
+    assert said(ask(client, model=LITE)) == LONG
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        ("Save this as a PDF", True),
+        ("isko pdf mein save karo", True),
+        ("इसे सेव करो", True),
+        ("Add the Tecbook folder in Downloads to your IIT agent", True),
+        ("Write notes on optics and save as a PDF", False),
+        ("What is torque?", False),
+        ("How does a magnet save data on a disk?", False),
+    ],
+)
+def test_requests_about_files_are_told_from_questions(typed, expected):
+    assert tutor_actions.only_about_files(typed) is expected
 
 
 def test_only_saying_sure_saves_the_answer_before(client, gemini):

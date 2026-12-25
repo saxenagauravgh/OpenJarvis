@@ -3,26 +3,42 @@ import { saveAsPdf } from '../../lib/export-pdf';
 import {
   answerBefore,
   canSaveFiles,
-  chooseSaveFolder,
   saveAnswers,
   showSavedFile,
   titleFor,
 } from '../../lib/save-file';
 import { useAppStore } from '../../lib/store';
 import { chooseStudyFolder, stopStudyFolder } from '../../lib/study-material';
-import type { ChatMessage, FolderAction, SaveAction } from '../../types';
+import type { AppAction, ChatMessage, FolderAction, SaveAction } from '../../types';
 import { SettingActionCard } from './SettingActionCard';
 
 const PILL = 'hud-pill px-3 py-1 rounded-full text-xs cursor-pointer disabled:opacity-50';
 const MAIN = { background: 'var(--color-accent)', color: 'var(--color-on-accent)' };
 const OUTLINE = { border: '1px solid var(--color-border)', color: 'var(--color-text)' };
 
-/** Something Jarvis offers to do. Nothing happens until its button is pressed. */
-export function ActionCard({ message }: { message: ChatMessage }) {
-  const { action } = message;
-  if (action?.setting === 'save_answer') return <SaveCard message={message} action={action} />;
-  if (action?.setting === 'study_folder') return <FolderCard message={message} action={action} />;
-  return action ? <SettingActionCard message={message} action={action} /> : null;
+type Store = (next: AppAction) => void;
+
+/** What Jarvis offers to do. Nothing happens until a button is pressed. */
+export function ActionCards({ message }: { message: ChatMessage }) {
+  const chat = useAppStore((state) => state.activeId);
+  const patchMessage = useAppStore((state) => state.patchMessage);
+  const actions: AppAction[] = message.actions ?? (message.action ? [message.action] : []);
+  return actions.map((action, index) => {
+    const store: Store = (next) => {
+      // Not from *actions*: another card may have changed while this one was busy.
+      const now = useAppStore.getState().messages.find((m) => m.id === message.id)?.actions;
+      const changed = (now ?? actions).map((old, i) => (i === index ? next : old));
+      if (chat) patchMessage(chat, message.id, { actions: changed });
+    };
+    const key = `${action.setting} ${action.value}`;
+    if (action.setting === 'save_answer') {
+      return <SaveCard key={key} message={message} action={action} store={store} />;
+    }
+    if (action.setting === 'study_folder') {
+      return <FolderCard key={key} action={action} store={store} />;
+    }
+    return <SettingActionCard key={key} action={action} store={store} />;
+  });
 }
 
 interface Choice {
@@ -31,7 +47,7 @@ interface Choice {
   main?: boolean;
 }
 
-function Card({ text, choices }: { text: string; choices: Choice[] }) {
+function Card({ text, note, choices = [] }: { text: string; note?: string; choices?: Choice[] }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const press = async (choice: Choice) => {
@@ -65,6 +81,11 @@ function Card({ text, choices }: { text: string; choices: Choice[] }) {
           {choice.name}
         </button>
       ))}
+      {note && (
+        <p className="w-full text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+          {note}
+        </p>
+      )}
       {problem && (
         <p role="alert" className="w-full text-xs" style={{ color: 'var(--color-error)' }}>
           {problem}
@@ -74,66 +95,63 @@ function Card({ text, choices }: { text: string; choices: Choice[] }) {
   );
 }
 
-/** Returns what stores the next state of the offer in the chat. */
-function useStore<A extends SaveAction | FolderAction>(message: ChatMessage, action: A) {
-  const chat = useAppStore((state) => state.activeId);
-  const patchMessage = useAppStore((state) => state.patchMessage);
-  return (next: Partial<A>) => {
-    if (chat) patchMessage(chat, message.id, { action: { ...action, ...next } });
-  };
-}
-
-function SaveCard({ message, action }: { message: ChatMessage; action: SaveAction }) {
-  const store = useStore(message, action);
+function SaveCard({
+  message,
+  action,
+  store,
+}: {
+  message: ChatMessage;
+  action: SaveAction;
+  store: Store;
+}) {
+  const id = useAppStore(({ messages }) =>
+    action.value === 'this' ? message.id : answerBefore(messages, message.id),
+  );
+  const title = useAppStore(({ messages }) => (id ? titleFor(messages, id) : ''));
   const save = async () => {
-    const { messages } = useAppStore.getState();
-    const id = action.value === 'this' ? message.id : answerBefore(messages, message.id);
-    const answer = messages.find((m) => m.id === id);
-    if (!id || !answer) throw new Error('There is no answer to save yet.');
-    const title = titleFor(messages, id);
-    const answers = [{ messageId: id, boardOnly: answer.live }];
+    if (!id) throw new Error('There is no answer to save yet.');
     if (!canSaveFiles()) {
-      await saveAsPdf(title, answers);
+      await saveAsPdf(title, [{ messageId: id }]);
       return;
     }
-    if (action.path) await chooseSaveFolder(action.path);
-    store({ status: 'applied', saved: await saveAnswers(title, answers) });
+    const saved = await saveAnswers(title, [{ messageId: id }], action.path);
+    store({ ...action, status: 'applied', saved });
   };
 
-  if (action.status === 'dismissed') return <Card text="Not saved" choices={[]} />;
+  if (action.status === 'dismissed') return <Card text="Not saved" />;
   if (action.saved) {
-    const { name, folder } = action.saved;
+    const { saved } = action;
     return (
       <Card
-        text={`Saved “${name}” in ${folder}`}
-        choices={[{ name: 'Show in Finder', run: () => showSavedFile(name).then(() => {}) }]}
+        text={`Saved “${saved.name}” in ${saved.folder}`}
+        choices={[{ name: 'Show in Finder', run: () => showSavedFile(saved).then(() => {}) }]}
       />
     );
   }
   return (
     <Card
-      text={action.label ? `Save as a PDF in ${action.label}` : 'Save as a PDF in your folder'}
+      text={`Save “${title}” as a PDF in ${action.label}`}
+      note={action.note}
       choices={[
         { name: 'Save', run: save, main: true },
-        { name: 'Not now', run: () => store({ status: 'dismissed' }) },
+        { name: 'Not now', run: () => store({ ...action, status: 'dismissed' }) },
       ]}
     />
   );
 }
 
-function FolderCard({ message, action }: { message: ChatMessage; action: FolderAction }) {
-  const store = useStore(message, action);
+function FolderCard({ action, store }: { action: FolderAction; store: Store }) {
   const { assistant, assistantName, label, replaces, previous } = action;
   const apply = async () => {
     await chooseStudyFolder(assistant, action.value);
-    store({ status: 'applied' });
+    store({ ...action, status: 'applied' });
   };
   const undo = async () => {
     await (previous ? chooseStudyFolder(assistant, previous) : stopStudyFolder(assistant));
-    store({ status: 'proposed' });
+    store({ ...action, status: 'proposed' });
   };
 
-  if (action.status === 'dismissed') return <Card text="Folder not added" choices={[]} />;
+  if (action.status === 'dismissed') return <Card text="Folder not added" />;
   if (action.status === 'applied') {
     return (
       <Card
@@ -147,7 +165,7 @@ function FolderCard({ message, action }: { message: ChatMessage; action: FolderA
       text={`Let ${assistantName} read the folder ${label}${replaces ? ` instead of ${replaces}` : ''}`}
       choices={[
         { name: 'Apply', run: apply, main: true },
-        { name: 'Not now', run: () => store({ status: 'dismissed' }) },
+        { name: 'Not now', run: () => store({ ...action, status: 'dismissed' }) },
       ]}
     />
   );

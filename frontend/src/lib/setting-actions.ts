@@ -27,8 +27,9 @@ export function parseAction(
 ): AppAction | undefined {
   if (setting === 'save_answer') {
     if (value !== 'this' && value !== 'previous') return undefined;
-    const { path, label } = details;
-    return { setting, value, status: 'proposed', ...(path && label ? { path, label } : {}) };
+    const { path, label, note } = details;
+    if (!path || !label) return undefined;
+    return { setting, value, path, label, status: 'proposed', ...(note ? { note } : {}) };
   }
   if (setting === 'study_folder') {
     const { label, assistant = '', assistantName, replaces = '', previous = '' } = details;
@@ -88,4 +89,12 @@ export function applyAction(action: SettingAction): SettingAction {
 export function undoAction(action: SettingAction): SettingAction {
   if (action.previous !== undefined) write(action.setting, action.previous);
   return { ...action, status: 'proposed', previous: undefined };
+}
+
+/** The offers of a message with one more, unless it is there already. */
+export function addAction(actions: AppAction[] | undefined, next: AppAction): AppAction[] {
+  const known = actions?.some(
+    (action) => action.setting === next.setting && action.value === next.value,
+  );
+  return known ? actions! : [...(actions ?? []), next];
 }

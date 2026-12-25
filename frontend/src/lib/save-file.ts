@@ -2,7 +2,13 @@
 import { toast } from 'sonner';
 import type { ChatMessage } from '../types';
 import { apiFetch, isTauri } from './api';
-import { buildPrintRoot, buildPartRoot, imagesReady, type PrintableAnswer } from './export-pdf';
+import {
+  buildPartRoot,
+  buildPrintRoot,
+  imagesReady,
+  onPaper,
+  type PrintableAnswer,
+} from './export-pdf';
 import { jsonAnswer } from './json-answer';
 
 const FILES = '/v1/saved-files';
@@ -26,15 +32,12 @@ const post = async <T>(path: string, body?: object): Promise<T> =>
     }),
   );
 
-export const getSaveFolder = async (): Promise<string> =>
-  (await jsonAnswer<{ folder: string }>(await apiFetch(FILES))).folder;
-
 /** Save there from now on. Returns the folder as a person would name it. */
 export const chooseSaveFolder = async (path: string): Promise<string> =>
   (await post<{ folder: string }>('/folder', { path })).folder;
 
 /** Show a file that Jarvis saved, in Finder. */
-export const showSavedFile = (name: string) => post<{ shown: boolean }>('/show', { name });
+export const showSavedFile = (file: SavedFile) => post<{ shown: boolean }>('/show', file);
 
 /** Ask for a folder in the usual macOS window. '' when nothing was chosen. */
 export async function pickFolder(title: string): Promise<string> {
@@ -43,11 +46,9 @@ export async function pickFolder(title: string): Promise<string> {
   return typeof chosen === 'string' ? chosen : '';
 }
 
-// One at a time: there is one page, and one thing prepared for paper.
-let last: Promise<unknown> = Promise.resolve();
-
-function savePage(title: string, prepare: () => HTMLElement | null): Promise<SavedFile> {
-  const run = async () => {
+/** *folder* is the full path of the folder for this file only; '' is the usual one. */
+const savePage = (title: string, prepare: () => HTMLElement | null, folder = '') =>
+  onPaper(async (): Promise<SavedFile> => {
     const root = prepare();
     if (!root) throw new Error('There is nothing to save here.');
     await imagesReady(root);
@@ -57,18 +58,15 @@ function savePage(title: string, prepare: () => HTMLElement | null): Promise<Sav
     });
     const form = new FormData();
     form.append('title', title);
+    form.append('folder', folder);
     form.append('file', new Blob([pdf], { type: 'application/pdf' }), 'page.pdf');
     return jsonAnswer<SavedFile>(await apiFetch(FILES, { method: 'POST', body: form }));
-  };
-  const saved = last.then(run, run);
-  last = saved.catch(() => {});
-  return saved;
-}
+  });
 
-export const saveAnswers = (title: string, answers: PrintableAnswer[]): Promise<SavedFile> =>
-  savePage(title, () => buildPrintRoot(document, title, answers));
+export const saveAnswers = (title: string, answers: PrintableAnswer[], folder = '') =>
+  savePage(title, () => buildPrintRoot(document, title, answers), folder);
 
-export const savePart = (title: string, part: HTMLElement): Promise<SavedFile> =>
+export const savePart = (title: string, part: HTMLElement) =>
   savePage(title, () => buildPartRoot(document, part));
 
 /** The first heading of an answer, or what was asked, as the name of its file. */
@@ -81,8 +79,8 @@ export function titleFor(messages: ChatMessage[], messageId: string): string {
   return title.replace(/[*_`$\\#]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Notes from Jarvis';
 }
 
-/** An answer shorter than this only says something about another one. */
-const REAL_ANSWER = 200;
+/** "You are welcome." is not what "save it" is about; "$v = u + at$" is. */
+const isRemark = (text: string) => text.trim().length < 80 && !/[$=#|*\d]/.test(text);
 
 /** Which answer "save this" is about, when it is not the one that offers it. */
 export function answerBefore(messages: ChatMessage[], messageId: string): string | undefined {
@@ -90,8 +88,9 @@ export function answerBefore(messages: ChatMessage[], messageId: string): string
   const answers = messages
     .slice(0, Math.max(index, 0))
     .filter((message) => message.role === 'assistant' && message.content.trim())
+    .filter((message) => !message.action && !message.actions?.some((a) => a.value !== 'this'))
     .reverse();
-  return (answers.find((answer) => answer.content.length >= REAL_ANSWER) ?? answers[0])?.id;
+  return (answers.find((answer) => !isRemark(answer.content)) ?? answers[0])?.id;
 }
 
 export async function changeSaveFolder(): Promise<void> {
@@ -106,12 +105,12 @@ export async function changeSaveFolder(): Promise<void> {
 /** Wait for *saving* and say where the file is, or what went wrong. */
 export async function announceSaved(saving: Promise<SavedFile>): Promise<void> {
   try {
-    const { name, folder } = await saving;
-    toast.success(`Saved in ${folder}`, {
+    const file = await saving;
+    toast.success(`Saved in ${file.folder}`, {
       duration: 8000,
       action: {
         label: 'Show in Finder',
-        onClick: () => void showSavedFile(name).catch((problem: Error) => toast.error(problem.message)),
+        onClick: () => void showSavedFile(file).catch((problem: Error) => toast.error(problem.message)),
       },
       cancel: { label: 'Change folder', onClick: () => void changeSaveFolder() },
     });

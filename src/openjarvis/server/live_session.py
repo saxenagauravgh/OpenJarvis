@@ -28,6 +28,7 @@ from openjarvis.server import (
     assistants,
     attachments,
     safety,
+    study_folder,
     tutor_actions,
     tutor_knowledge,
     tutor_search,
@@ -244,6 +245,22 @@ def _study_material(
         return tutor_knowledge.StudyMaterial()
 
 
+def _why_no_files(shelf: str) -> str:
+    """What to say if there is nothing to read in Study Material."""
+    try:
+        folder = study_folder.status(shelf)
+    except Exception:  # noqa: BLE001 — then only the short answer
+        folder = {"path": ""}
+    if folder["path"] and (folder["checking"] or not folder["checked"]):
+        return (
+            "The study folder is still being read. Say that it takes a few minutes "
+            "and that they can ask again then."
+        )
+    if folder.get("problem"):
+        return f"The study folder could not be read: {folder['problem']}"
+    return "There are no files in Study Material yet."
+
+
 def system_instruction(
     persona: str,
     history: Sequence[Turn],
@@ -385,6 +402,8 @@ def classify(exc: BaseException) -> google_common.ErrorInfo:
         ("busy", ("unavailable", "overloaded")),
     ):
         if any(marker in reason for marker in markers):
+            if code == "quota":
+                return google_common.talk_limit()
             return google_common.error_info(code)
     if status == 1013:
         return google_common.error_info("busy")
@@ -974,9 +993,10 @@ class LiveBridge:
         self._turn_active = True
         args = call.args or {}
         searching = call.name == tutor_search.TOOL_NAME and self._web_search
-        # Both look something up and speak about it afterwards.
+        # All of these look something up and speak about it afterwards. Looking for
+        # a folder lasts as long as macOS waits for permission to look.
         studying = call.name == tutor_knowledge.STUDY_TOOL_NAME
-        if searching or studying:
+        if searching or studying or call.name in tutor_actions.TOOLS:
             self._start_search(session, call, args)
             return
         if call.name == BOARD_TOOL_NAME:
@@ -986,8 +1006,6 @@ class LiveBridge:
             if action:
                 self._emit({"type": "action", "turnId": self._turn_id, **action})
             response = {"result": tutor_settings.reply_for(action)}
-        elif call.name in tutor_actions.TOOLS:
-            response = {"result": await self._offer(call.name, args)}
         else:
             response = {"error": "That tool does not exist."}
         # SILENT before any speech would leave the whole turn without audio.
@@ -1017,15 +1035,17 @@ class LiveBridge:
             self._emit({"type": "searching", "turnId": turn_id, "query": query})
         key = call.id or f"search-{turn_id}-{len(self._searches)}"
         self._unanswered[key] = turn_id
-        task = asyncio.create_task(self._search(session, call, key, query, turn_id))
+        if call.name in tutor_actions.TOOLS:
+            work = self._offer(session, call, key, args, turn_id)
+        else:
+            work = self._search(session, call, key, query, turn_id)
+        task = asyncio.create_task(work)
         self._searches[key] = task
         task.add_done_callback(lambda _: self._searches.pop(key, None))
 
     async def _search(
         self, session: Any, call: Any, key: str, query: str, turn_id: int
     ) -> None:
-        from google.genai import types
-
         try:
             results = []
             if call.name == tutor_search.TOOL_NAME:
@@ -1047,7 +1067,7 @@ class LiveBridge:
                 response = (
                     {"result": found}
                     if found
-                    else {"error": "No files have been uploaded to Study Material."}
+                    else {"error": await asyncio.to_thread(_why_no_files, self._shelf)}
                 )
             elif results:
                 self._emit(
@@ -1061,37 +1081,56 @@ class LiveBridge:
                 response = {"result": block}
             else:
                 response = {"error": tutor_search.UNAVAILABLE}
-            self._last_activity = time.monotonic()
-            # Cleared before sending: the answer may end the turn straight away.
-            self._unanswered.pop(key, None)
-            await asyncio.wait_for(
-                session.send_tool_response(
-                    function_responses=types.FunctionResponse(
-                        id=call.id,
-                        name=call.name,
-                        response=response,
-                        scheduling=types.FunctionResponseScheduling.WHEN_IDLE,
-                    )
-                ),
-                SEND_TIMEOUT_SECONDS,
-            )
+            await self._tell(session, call, key, response)
         except Exception as exc:  # noqa: BLE001 — receiving notices a lost session
             google_common.log_failure(logger, "Could not return search results", exc)
 
-    async def _offer(self, name: str, args: dict[str, Any]) -> str:
-        """Show a button for a file or folder; returns what to say about it."""
-        turn_id = self._turn_id
-        if name == tutor_actions.FOLDER_TOOL:
-            offer = await asyncio.to_thread(
-                tutor_actions.propose_folder, args, self._assistant
-            )
-        else:
-            # What is worth keeping is on the board, so that is what "this" means.
-            this = args.get("what") == "this_answer" and self._board_turn == turn_id
-            offer = await asyncio.to_thread(tutor_actions.propose_save, args, this=this)
-        if offer.action:
-            self._emit({"type": "action", "turnId": turn_id, **offer.action})
-        return offer.spoken or "Tell them to press Save to keep this as a PDF."
+    async def _tell(
+        self, session: Any, call: Any, key: str, response: dict[str, Any]
+    ) -> None:
+        """Hand over what was found, to be spoken about."""
+        from google.genai import types
+
+        self._last_activity = time.monotonic()
+        # Cleared before sending: the answer may end the turn straight away.
+        self._unanswered.pop(key, None)
+        await asyncio.wait_for(
+            session.send_tool_response(
+                function_responses=types.FunctionResponse(
+                    id=call.id,
+                    name=call.name,
+                    response=response,
+                    scheduling=types.FunctionResponseScheduling.WHEN_IDLE,
+                )
+            ),
+            SEND_TIMEOUT_SECONDS,
+        )
+
+    async def _offer(
+        self, session: Any, call: Any, key: str, args: dict[str, Any], turn_id: int
+    ) -> None:
+        """Show a button for a file or folder, and say what it is for."""
+        try:
+            if call.name == tutor_actions.FOLDER_TOOL:
+                offer = await asyncio.to_thread(
+                    tutor_actions.propose_folder, args, self._assistant
+                )
+            else:
+                # What is worth keeping is on the board: that is what "this" means.
+                wants_this = args.get("what") == "this_answer"
+                offer = await asyncio.to_thread(
+                    tutor_actions.propose_save,
+                    args,
+                    this=wants_this and self._board_turn == turn_id,
+                )
+            if offer.action:
+                self._emit({"type": "action", "turnId": turn_id, **offer.action})
+            note = (offer.action or {}).get("note", "")
+            said = offer.spoken or f"Tell them to press Save to keep this. {note}"
+            await self._tell(session, call, key, {"result": said.strip()})
+        except Exception as exc:  # noqa: BLE001 — receiving notices a lost session
+            google_common.log_failure(logger, "Could not offer a file or folder", exc)
+            self._unanswered.pop(key, None)
 
     def _show_on_board(self, args: dict[str, Any]) -> dict[str, str]:
         markdown = str(args.get("markdown") or "").strip()

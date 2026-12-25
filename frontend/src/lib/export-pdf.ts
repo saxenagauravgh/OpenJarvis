@@ -12,16 +12,6 @@ export interface PrintableAnswer {
   question?: string;
   /** Id of the answer message in the page. */
   messageId: string;
-  /** Leave out what was said aloud, which comes before the first line. */
-  boardOnly?: boolean;
-}
-
-/** Take out what comes before the line between speech and the board, if there is one. */
-function dropSpoken(answer: HTMLElement): void {
-  const line = Array.from(answer.children).find((child) => child.tagName === 'HR');
-  if (!line) return;
-  while (answer.firstChild && answer.firstChild !== line) answer.firstChild.remove();
-  line.remove();
 }
 
 /** Build the printable document from the answers currently rendered. */
@@ -52,9 +42,11 @@ export function buildPrintRoot(
     }
     const copy = rendered.cloneNode(true) as HTMLElement;
     copy.querySelectorAll('button').forEach((button) => button.remove());
-    if (answer.boardOnly) dropSpoken(copy);
+    // What was only said is not for paper; the board after it is.
+    copy.querySelectorAll('[data-spoken]').forEach((spoken) => spoken.remove());
     // The answer often starts with the same title.
-    const first = copy.firstElementChild;
+    const board = copy.firstElementChild?.tagName === 'DIV' ? copy.firstElementChild : copy;
+    const first = board.firstElementChild;
     if (!added && first && /^H[1-3]$/.test(first.tagName) && first.textContent?.trim() === title) {
       first.remove();
     }
@@ -66,18 +58,28 @@ export function buildPrintRoot(
   return root;
 }
 
-/** Open the print dialog for the given answers. False when there is nothing to print. */
-export async function saveAsPdf(title: string, answers: PrintableAnswer[]): Promise<boolean> {
-  const root = buildPrintRoot(document, title, answers);
-  if (!root) return false;
-  await openPrintDialog(root, title);
-  return true;
+// There is one page, so one thing at a time is prepared for paper.
+let last: Promise<unknown> = Promise.resolve();
+
+/** Do *work* once what was asked for before it is on paper. */
+export function onPaper<T>(work: () => Promise<T>): Promise<T> {
+  const done = last.then(work, work);
+  last = done.catch(() => {});
+  return done;
 }
 
+/** Open the print dialog for the given answers. False when there is nothing to print. */
+export const saveAsPdf = (title: string, answers: PrintableAnswer[]): Promise<boolean> =>
+  onPaper(async () => {
+    const root = buildPrintRoot(document, title, answers);
+    if (!root) return false;
+    await openPrintDialog(root, title);
+    return true;
+  });
+
 /** Open the print dialog for one part of the page, such as a worksheet. */
-export async function printPart(title: string, part: HTMLElement): Promise<void> {
-  await openPrintDialog(buildPartRoot(document, part), title);
-}
+export const printPart = (title: string, part: HTMLElement): Promise<void> =>
+  onPaper(() => openPrintDialog(buildPartRoot(document, part), title));
 
 /** Prepare one part of the page for paper. */
 export function buildPartRoot(doc: Document, part: HTMLElement): HTMLElement {
