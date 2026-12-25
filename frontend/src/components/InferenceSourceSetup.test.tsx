@@ -24,9 +24,11 @@ describe('first-run inference source navigation', () => {
   it('renders both sources without claiming either has started', () => {
     const html = renderToStaticMarkup(<InferenceSourceChooser onChoose={vi.fn()} />);
 
-    expect(html).toContain('Local Ollama');
+    expect(html).toContain('On this computer (recommended)');
     expect(html).toContain('OpenAI-compatible server');
-    expect(html).toContain('Nothing is installed, started, or downloaded until you confirm');
+    expect(html.replace(/\s+/g, ' ')).toContain(
+      'Nothing is installed, started, or downloaded until you confirm',
+    );
     expect(html).not.toContain('Starting local setup');
   });
 
@@ -63,7 +65,7 @@ describe('first-run inference source navigation', () => {
       <InferenceRecoveryButton recovering onChange={vi.fn()} />,
     );
 
-    expect(ready).toContain('Change inference source');
+    expect(ready).toContain('Choose another offline model');
     expect(ready).not.toMatch(/ disabled(?:=""|>)/);
     expect(stopping).toContain('Stopping setup...');
     expect(stopping).toMatch(/ disabled(?:=""|>)/);
