@@ -32,6 +32,7 @@ from openjarvis.server.origin import (
     DEFAULT_ALLOWED_ORIGINS,
     connection_origin_allowed,
 )
+from openjarvis.server.practice_routes import router as practice_router
 from openjarvis.server.research_router import router as research_router
 from openjarvis.server.routes import router
 from openjarvis.server.tutor_routes import router as tutor_router
@@ -518,6 +519,7 @@ def create_app(
     app.include_router(router)
     app.include_router(tutor_router)
     app.include_router(chat_backup_router)
+    app.include_router(practice_router)
     app.include_router(assistant_router)
     app.include_router(voice_router)
     app.include_router(dashboard_router)

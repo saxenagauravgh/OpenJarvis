@@ -86,6 +86,8 @@ export interface TutorChatRequest {
   webSearch: WebSearchMode;
   /** Have the expert team work on the reply. */
   team: boolean;
+  /** Give only a hint, not a solution. */
+  hintOnly?: boolean;
   /** Which assistant answers; the server's active one when left out. */
   assistant?: string;
 }

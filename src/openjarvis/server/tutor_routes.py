@@ -129,6 +129,18 @@ _PAGE_UNREAD = (
     "and offer to help if the learner pastes the text."
 )
 _DEEP_PAGES = 4
+_HINT_ONLY = (
+    "## This reply: only a hint\n"
+    "The learner wants to solve this alone and asked for a hint, not a solution. "
+    "This comes before every other instruction about how to answer.\n"
+    "- Give one next step to think about: the idea, law or formula to look at. "
+    "At most three short sentences, in the learner's language.\n"
+    "- End with a small question or something to try.\n"
+    "- Do not work it out, do not list the whole method, and do not give the "
+    "final answer or say which option is right.\n"
+    "- If they showed working, point to the first line to look at again.\n"
+    "- If you gave a hint already, go one step further than it."
+)
 _TEAM_NEEDS_GEMINI = (
     "The expert team needs a Gemini model, so the tutor is answering on its own."
 )
@@ -152,6 +164,8 @@ class TutorChatRequest(BaseModel):
     adultConfirmed: Any = False
     webSearch: Literal["auto", "always", "deep", "off"] = "auto"
     team: bool = False
+    #: "Just a hint": the learner wants to solve it alone.
+    hintOnly: bool = False
     #: An assistant id; the active assistant when omitted.
     assistant: Optional[str] = None
 
@@ -973,7 +987,7 @@ async def tutor_chat(body: TutorChatRequest, request: Request):
         ) from None
     options = _Options(
         web_search=body.webSearch if assistant.feature("web_search") else "off",
-        team=body.team and assistant.feature("expert_team"),
+        team=body.team and assistant.feature("expert_team") and not body.hintOnly,
         tutor=assistant.tutor,
         agent="tutor" if assistant.tutor else assistant.id,
         typed=tuple(
@@ -990,6 +1004,10 @@ async def tutor_chat(body: TutorChatRequest, request: Request):
         _with_reference_notes, messages, assistant
     )
     options = replace(options, study=study)
+    if body.hintOnly and not safety.support_reply(
+        options.typed[-1] if options.typed else ""
+    ):
+        messages = add_to_system(messages, _HINT_ONLY)
 
     return StreamingResponse(
         _guarded(_tutor_events(model, messages, query, state, options)),

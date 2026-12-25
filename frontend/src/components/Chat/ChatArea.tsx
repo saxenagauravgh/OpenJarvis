@@ -9,9 +9,16 @@ import { assistantName, capabilities } from '../../lib/assistants';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
 import { isSpeakableReply } from '../../lib/chat/history';
-import { continueTutorMessage, retryTutorMessage } from '../../lib/chat/sendTutorMessage';
+import {
+  continueTutorMessage,
+  retryTutorMessage,
+  sendTutorMessage,
+} from '../../lib/chat/sendTutorMessage';
+import { followUps, type FollowUp } from '../../lib/chat/follow-ups';
+import { dueToday } from '../../lib/practice';
+import { FollowUps } from './FollowUps';
 import { toast } from 'sonner';
-import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X, FileDown } from 'lucide-react';
+import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X, FileDown, PencilLine } from 'lucide-react';
 import { saveAsPdf } from '../../lib/export-pdf';
 import { listConnectors } from '../../lib/connectors-api';
 
@@ -206,7 +213,37 @@ export function ChatArea() {
     void continueTutorMessage(conversationId, selectedModel);
   }, []);
 
+  const handleFollowUp = useCallback((item: FollowUp) => {
+    const { activeId: conversationId, selectedModel, setComposerDraft } = useAppStore.getState();
+    if (item.draft) {
+      setComposerDraft(item.draft);
+      return;
+    }
+    if (!conversationId || !item.send) return;
+    if (!selectedModel) {
+      toast.error('Pick a model first (⌘K)');
+      return;
+    }
+    void sendTutorMessage({
+      conversationId,
+      model: selectedModel,
+      content: item.send,
+      hint: item.hint,
+    });
+  }, []);
+
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
+
+  // Questions waiting in the mistake book, for the button on the start screen.
+  const [due, setDue] = useState(0);
+  useEffect(() => {
+    if (!isEmpty || !isTutor) return;
+    let shown = true;
+    void dueToday().then((count) => shown && setDue(count));
+    return () => {
+      shown = false;
+    };
+  }, [isEmpty, isTutor]);
 
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
 
@@ -302,7 +339,7 @@ export function ChatArea() {
             </p>
 
             {/* Quick action hints */}
-            <div className="flex gap-3">
+            <div className="flex flex-wrap justify-center gap-3">
               {caps.studyMaterial && (
               <button
                 onClick={() => navigate('/data-sources')}
@@ -317,6 +354,22 @@ export function ChatArea() {
               >
                 <Database size={14} style={{ color: 'var(--color-accent)' }} />
                 {developerMode ? 'Connect Data Sources' : 'Add study material'}
+              </button>
+              )}
+              {isTutor && (
+              <button
+                onClick={() => navigate('/practice')}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs cursor-pointer transition-colors"
+                style={{
+                  background: 'var(--color-bg-secondary)',
+                  border: '1px solid var(--color-border)',
+                  color: 'var(--color-text-secondary)',
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--color-accent)')}
+                onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--color-border)')}
+              >
+                <PencilLine size={14} style={{ color: 'var(--color-accent)' }} />
+                {due ? `Practice: ${due} to review today` : 'Practise questions'}
               </button>
               )}
               {developerMode && (
@@ -352,6 +405,9 @@ export function ChatArea() {
                     onRetry={canAct ? handleRetry : undefined}
                     onContinue={canAct ? handleContinue : undefined}
                   />
+                  {canAct && isTutor && !conversationMode && (
+                    <FollowUps items={followUps(messages[i - 1], msg)} onChoose={handleFollowUp} />
+                  )}
                   {switchNotes
                     ?.filter((n) => n.afterMessageId === msg.id)
                     .map((n, k) => (

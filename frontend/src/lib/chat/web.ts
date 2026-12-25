@@ -1,4 +1,4 @@
-/** Web search and expert team: what is asked for, and what comes back. */
+/** Web search, expert team and hints: what is asked for, and what comes back. */
 import type {
   StudySource,
   TeamMember,
@@ -32,7 +32,7 @@ export const requestOptions = (
   choices: TutorChoices,
   settings: WebSettings,
   caps: { webPills: boolean; expertTeam: boolean } = { webPills: true, expertTeam: true },
-): { webSearch: WebSearchMode; team: boolean } => ({
+): { webSearch: WebSearchMode; team: boolean; hintOnly?: boolean } => ({
   webSearch: !settings.webSearchEnabled
     ? 'off'
     : caps.webPills && choices.deep
@@ -40,7 +40,8 @@ export const requestOptions = (
       : caps.webPills && choices.web
         ? 'always'
         : 'auto',
-  team: caps.expertTeam && choices.team,
+  team: caps.expertTeam && choices.team && !choices.hint,
+  ...(choices.hint ? { hintOnly: true } : {}),
 });
 
 export const liveWebSearch = (settings: WebSettings): 'auto' | 'off' =>

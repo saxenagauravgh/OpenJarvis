@@ -243,6 +243,9 @@ interface AppState {
   /** The "Connect Jarvis to Gemini" window. */
   keyDialogOpen: boolean;
 
+  /** Text for the message box to pick up, for the learner to finish and send. */
+  composerDraft: string;
+
   // Sidebar
   sidebarOpen: boolean;
 
@@ -322,6 +325,7 @@ interface AppState {
   // Actions: UI
   setCommandPaletteOpen: (open: boolean) => void;
   setKeyDialogOpen: (open: boolean) => void;
+  setComposerDraft: (text: string) => void;
   toggleSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
   toggleSystemPanel: () => void;
@@ -437,6 +441,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     commandPaletteOpen: false,
     keyDialogOpen: false,
+    composerDraft: '',
     sidebarOpen: true,
     systemPanelOpen: true,
 
@@ -755,6 +760,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
     setCommandPaletteOpen: (open: boolean) => set({ commandPaletteOpen: open }),
     setKeyDialogOpen: (open: boolean) => set({ keyDialogOpen: open }),
+    setComposerDraft: (text: string) => set({ composerDraft: text }),
     toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
     setSidebarOpen: (open: boolean) => set({ sidebarOpen: open }),
     toggleSystemPanel: () => set((s) => ({ systemPanelOpen: !s.systemPanelOpen })),

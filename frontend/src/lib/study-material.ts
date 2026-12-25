@@ -1,5 +1,6 @@
 /** The documents in Study Material, kept by the server on this computer. */
 import { apiFetch } from './api';
+import { jsonAnswer } from './json-answer';
 import { useAppStore } from './store';
 
 const FILES = '/v1/connectors/upload/files';
@@ -20,24 +21,16 @@ export interface StudyText {
   total: number;
 }
 
-async function answer<T>(response: Response): Promise<T> {
-  if (response.ok) return response.json();
-  const body = await response.json().catch(() => ({}));
-  throw new Error(
-    typeof body.detail === 'string' ? body.detail : 'That did not work. Please try again.',
-  );
-}
-
 export async function listStudyMaterial(): Promise<StudyDocument[]> {
-  const body = await answer<{ files: StudyDocument[] }>(await apiFetch(FILES));
+  const body = await jsonAnswer<{ files: StudyDocument[] }>(await apiFetch(FILES));
   return body.files;
 }
 
 export const readStudyMaterial = async (id: string, start: number): Promise<StudyText> =>
-  answer(await apiFetch(`${FILES}/${encodeURIComponent(id)}?start=${start}`));
+  jsonAnswer(await apiFetch(`${FILES}/${encodeURIComponent(id)}?start=${start}`));
 
 export const deleteStudyMaterial = async (id: string): Promise<void> =>
-  answer(await apiFetch(`${FILES}/${encodeURIComponent(id)}`, { method: 'DELETE' }));
+  jsonAnswer(await apiFetch(`${FILES}/${encodeURIComponent(id)}`, { method: 'DELETE' }));
 
 /** Read *file* and put it in the place of a document. Returns any warning. */
 export async function replaceStudyMaterial(document: StudyDocument, file: File): Promise<string> {
@@ -50,7 +43,7 @@ export async function replaceStudyMaterial(document: StudyDocument, file: File):
     method: 'POST',
     body: form,
   });
-  const body = await answer<{ chunks_added: number; warning?: string }>(response);
+  const body = await jsonAnswer<{ chunks_added: number; warning?: string }>(response);
   if (!body.chunks_added) {
     throw new Error(body.warning || 'No text could be read, so nothing was replaced.');
   }

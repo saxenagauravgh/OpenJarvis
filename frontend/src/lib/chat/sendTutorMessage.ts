@@ -32,6 +32,8 @@ export interface SendTutorOptions {
   spoken?: boolean;
   /** Ask the way an earlier question did, instead of as the pills are now. */
   choices?: TutorChoices;
+  /** Ask for a hint, not a solution. */
+  hint?: boolean;
 }
 
 export type RetryResult =
@@ -65,6 +67,7 @@ export async function sendTutorMessage({
   files = [],
   spoken,
   choices,
+  hint,
 }: SendTutorOptions): Promise<ChatMessage | null> {
   const store = useAppStore.getState();
   if (!content || !model || store.streamState.isStreaming) return null;
@@ -78,7 +81,10 @@ export async function sendTutorMessage({
     files: files.length
       ? files.map(({ id, name, mime, size, kind }) => ({ id, name, mime, size, kind }))
       : undefined,
-    choices: choices ?? tutorChoices(useAppStore.getState().settings, spoken),
+    choices: {
+      ...(choices ?? tutorChoices(useAppStore.getState().settings, spoken)),
+      ...(hint ? { hint } : {}),
+    },
   };
   store.addMessage(convId, question);
 

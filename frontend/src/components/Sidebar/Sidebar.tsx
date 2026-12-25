@@ -19,6 +19,7 @@ import {
   Database,
   Radar,
   UserCog,
+  PencilLine,
 } from 'lucide-react';
 import { ConversationList } from './ConversationList';
 import { modelName } from '../../lib/model-capabilities';
@@ -62,12 +63,13 @@ export function Sidebar() {
     { path: '/', icon: MessageSquare, label: 'Chat' },
     { path: '/dashboard', icon: BarChart3, label: 'Dashboard' },
     { path: '/data-sources', icon: Database, label: developerMode ? 'Data Sources' : 'Study Material' },
+    { path: '/practice', icon: PencilLine, label: 'Practice' },
     { path: '/assistants', icon: UserCog, label: 'Assistants' },
     { path: '/agents', icon: Bot, label: 'Agents' },
     { path: '/logs', icon: ScrollText, label: 'Logs' },
     { path: '/settings', icon: Settings, label: 'Settings' },
     { path: '/get-started', icon: Rocket, label: 'Get Started' },
-  ].filter((item) => developerMode || ['/', '/data-sources', '/assistants', '/settings'].includes(item.path));
+  ].filter((item) => developerMode || ['/', '/data-sources', '/practice', '/assistants', '/settings'].includes(item.path));
 
   return (
     <>

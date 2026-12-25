@@ -166,6 +166,8 @@ export interface TutorChoices {
   /** Also open the top search results and read them. */
   deep?: boolean;
   team: boolean;
+  /** "Just a hint": the learner wants to solve it alone. */
+  hint?: boolean;
 }
 
 export interface ChatMessage {
