@@ -82,16 +82,16 @@ def _as_on_disk(folder: Path) -> Path:
 
     A Mac finds ``~/library`` too, and then it must be known for what it is.
     """
-    if sys.platform != "darwin":
+    try:
+        from fcntl import F_GETPATH, fcntl
+    except ImportError:  # only a Mac has it
         return folder
-    import fcntl
-
     try:
         opened = os.open(folder, os.O_RDONLY)
     except OSError:
         return folder
     try:
-        name = fcntl.fcntl(opened, fcntl.F_GETPATH, bytes(1024))
+        name = fcntl(opened, F_GETPATH, bytes(1024))
     except OSError:
         return folder
     finally:
