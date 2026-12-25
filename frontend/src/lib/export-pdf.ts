@@ -54,6 +54,23 @@ export function buildPrintRoot(
 export async function saveAsPdf(title: string, answers: PrintableAnswer[]): Promise<boolean> {
   const root = buildPrintRoot(document, title, answers);
   if (!root) return false;
+  await openPrintDialog(root, title);
+  return true;
+}
+
+/** Open the print dialog for one part of the page, such as a worksheet. */
+export async function printPart(title: string, part: HTMLElement): Promise<void> {
+  document.getElementById(ROOT_ID)?.remove();
+  const root = document.createElement('div');
+  root.id = ROOT_ID;
+  const copy = part.cloneNode(true) as HTMLElement;
+  copy.hidden = false;
+  root.appendChild(copy);
+  document.body.appendChild(root);
+  await openPrintDialog(root, title);
+}
+
+async function openPrintDialog(root: HTMLElement, title: string): Promise<void> {
   // Copied diagrams must be decoded before the page is captured.
   await Promise.all(
     Array.from(root.querySelectorAll('img'), (image) => image.decode().catch(() => {})),
@@ -68,5 +85,4 @@ export async function saveAsPdf(title: string, answers: PrintableAnswer[]): Prom
   } else {
     window.print();
   }
-  return true;
 }

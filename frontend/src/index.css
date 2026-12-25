@@ -1138,6 +1138,9 @@
   #print-root .answer-figure { break-inside: avoid; border: 1px solid #ccc; }
   #print-root .answer-figure img, #print-root .graph-svg { max-height: 220mm; }
   #print-root .answer-figure * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  #print-root .sheet-question { break-inside: avoid; }
+  #print-root .sheet-question + .sheet-question { margin-top: 5mm; }
+  #print-root .sheet-space { height: 22mm; }
   @page { margin: 16mm; }
 }
 

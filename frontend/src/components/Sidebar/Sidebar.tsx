@@ -17,6 +17,7 @@ import {
   Loader2,
   ScrollText,
   Database,
+  FileText,
   Library,
   Radar,
   UserCog,
@@ -66,12 +67,13 @@ export function Sidebar() {
     { path: '/study', icon: Library, label: 'Study Material' },
     { path: '/data-sources', icon: Database, label: 'Data Sources' },
     { path: '/practice', icon: PencilLine, label: 'Practice' },
+    { path: '/worksheets', icon: FileText, label: 'Worksheets' },
     { path: '/assistants', icon: UserCog, label: 'Assistants' },
     { path: '/agents', icon: Bot, label: 'Agents' },
     { path: '/logs', icon: ScrollText, label: 'Logs' },
     { path: '/settings', icon: Settings, label: 'Settings' },
     { path: '/get-started', icon: Rocket, label: 'Get Started' },
-  ].filter((item) => developerMode || ['/', '/study', '/practice', '/assistants', '/settings'].includes(item.path));
+  ].filter((item) => developerMode || ['/', '/study', '/practice', '/worksheets', '/assistants', '/settings'].includes(item.path));
 
   return (
     <>

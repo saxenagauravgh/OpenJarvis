@@ -40,6 +40,7 @@ from openjarvis.server.study_routes import router as study_router
 from openjarvis.server.tutor_routes import router as tutor_router
 from openjarvis.server.upload_router import router as upload_router
 from openjarvis.server.voice_routes import router as voice_router
+from openjarvis.server.worksheet_routes import router as worksheet_router
 
 logger = logging.getLogger(__name__)
 _MANAGED_SHUTDOWN_GRACE_SECONDS = 0.25
@@ -535,6 +536,7 @@ def create_app(
     app.include_router(tutor_router)
     app.include_router(chat_backup_router)
     app.include_router(practice_router)
+    app.include_router(worksheet_router)
     app.include_router(study_router)
     app.include_router(assistant_router)
     app.include_router(voice_router)

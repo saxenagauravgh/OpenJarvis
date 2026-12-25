@@ -8,6 +8,8 @@ import { GetStartedPage } from './pages/GetStartedPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { AssistantsPage } from './pages/AssistantsPage';
 import { PracticePage } from './pages/PracticePage';
+import { WorksheetPage } from './pages/WorksheetPage';
+import { WorksheetsPage } from './pages/WorksheetsPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
 import { StudyMaterialPage } from './pages/StudyMaterialPage';
 import { LogsPage } from './pages/LogsPage';
@@ -212,6 +214,8 @@ export default function App() {
           <Route path="study" element={<StudyMaterialPage />} />
           <Route path="data-sources" element={<DataSourcesPage />} />
           <Route path="practice" element={<PracticePage />} />
+          <Route path="worksheets" element={<WorksheetsPage />} />
+          <Route path="worksheets/:number" element={<WorksheetPage />} />
           <Route path="assistants" element={<AssistantsPage />} />
           <Route path="agents" element={<AgentsPage />} />
           <Route path="logs" element={<LogsPage />} />
