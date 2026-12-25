@@ -24,7 +24,7 @@ from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
 from openjarvis.core.config import JarvisConfig  # noqa: E402
 from openjarvis.core.events import EventBus  # noqa: E402
-from openjarvis.server import live_session  # noqa: E402
+from openjarvis.server import live_session, safety  # noqa: E402
 from openjarvis.server.app import create_app  # noqa: E402
 from openjarvis.server.live_session import LiveBridge, Turn  # noqa: E402
 
@@ -402,6 +402,20 @@ def test_every_field_and_several_turns(client, gemini):
             assert event(ws)["turnId"] == turn
             assert event(ws) == {"type": "turn_complete", "turnId": turn}
         assert len(gemini.sessions) == 1
+
+
+def test_spoken_self_harm_shows_the_helpline_once_per_turn(client, gemini):
+    with client.websocket_connect(URL) as ws:
+        ready(ws)
+        # The words arrive in pieces, as they do from the real service.
+        gemini.sessions[0].push(heard("I want to "), heard("die."), heard(" Help"))
+        assert [event(ws)["type"] for _ in range(2)] == ["transcript"] * 2
+        board = event(ws)
+        assert (board["type"], board["turnId"]) == ("board", 1)
+        assert safety.HELPLINE_NUMBER in board["markdown"]
+        assert event(ws)["type"] == "transcript"
+        gemini.sessions[0].push(done())
+        assert event(ws)["type"] == "turn_complete"
 
 
 # -- tools ------------------------------------------------------------------

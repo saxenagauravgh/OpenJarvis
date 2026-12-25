@@ -24,7 +24,13 @@ from typing import Any, Optional, Union
 
 from openjarvis.core import config as core_config
 from openjarvis.engine import google_common
-from openjarvis.server import attachments, tutor_knowledge, tutor_search, tutor_settings
+from openjarvis.server import (
+    attachments,
+    safety,
+    tutor_knowledge,
+    tutor_search,
+    tutor_settings,
+)
 
 logger = logging.getLogger("openjarvis.server.voice")
 
@@ -237,13 +243,14 @@ def system_instruction(
     languages: Sequence[str] = ALL_LANGUAGES,
     detail: str = DETAIL_FULL,
 ) -> str:
-    """Persona, teaching method, uploaded files, recap and the voice rules.
+    """Persona, danger rule, teaching method, files, recap and the voice rules.
 
     The teaching method and uploaded files are for the tutor only.
     """
     earlier = recap(history, tutor)
     parts = [
         persona,
+        safety.CRISIS_RULE,
         _core_method() if tutor else "",
         tutor_knowledge.PRESENTATION_GUIDE,
         _study_material("") if tutor else "",
@@ -448,6 +455,7 @@ class LiveBridge:
         self._last_activity = time.monotonic()
 
         self._turn_id = 1
+        self._support_turn: Optional[int] = None  # last turn shown the helpline
         self._turn_active = False
         self._turn_has_audio = False
         self._follow_up_due = False
@@ -846,6 +854,7 @@ class LiveBridge:
                     # The learner spoke again before the follow-up arrived.
                     self._end_turn()
                 self._transcript("user", heard.text)
+                self._show_support()
             for part in (content.model_turn and content.model_turn.parts) or []:
                 blob = part.inline_data
                 if blob and blob.data:
@@ -897,6 +906,22 @@ class LiveBridge:
                 "delta": delta,
             }
         )
+
+    def _show_support(self) -> None:
+        """Put the helpline on the board if the learner may harm themselves."""
+        if self._support_turn == self._turn_id:
+            return
+        message = safety.crisis_notice("".join(self._heard))
+        if message:
+            self._support_turn = self._turn_id
+            self._emit(
+                {
+                    "type": "board",
+                    "turnId": self._turn_id,
+                    "title": "Help is available now",
+                    "markdown": message,
+                }
+            )
 
     def _end_turn(self) -> None:
         for role, pieces in (("user", self._heard), ("assistant", self._said)):

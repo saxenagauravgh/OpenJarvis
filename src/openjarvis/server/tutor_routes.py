@@ -61,6 +61,7 @@ from openjarvis.server import (
     assistants,
     attachments,
     cloud_router,
+    safety,
     tutor_attachments,
     tutor_browse,
     tutor_search,
@@ -184,6 +185,12 @@ def _notice(code: str, message: str) -> str:
     return _sse("notice", {"code": code, "message": message})
 
 
+def _written_reply(text: str) -> tuple[str, str]:
+    """A whole reply that no model wrote."""
+    done = {"finish_reason": "stop", "usage": dict(_ZERO_USAGE), "traceId": None}
+    return _sse("delta", {"text": text}), _sse("done", done)
+
+
 def _clean_images(images: list[str]) -> tuple[list[str], int]:
     """Split images into usable base64 strings and a count of unreadable ones."""
     usable: list[str] = []
@@ -232,11 +239,12 @@ def _with_reference_notes(
 ) -> list[Message]:
     """Append the relevant subject and teaching notes to the system prompt.
 
-    The presentation guide is for every assistant. Subject notes and Study
-    Material only for an assistant with those features (the tutor, by default).
+    The danger rule and presentation guide are for every assistant. Subject notes
+    and Study Material only for an assistant with those features (the tutor, by
+    default).
     """
     questions = [m.text for m in messages if m.role == Role.USER and m.text]
-    parts: list[str] = [PRESENTATION_GUIDE]
+    parts: list[str] = [safety.CRISIS_RULE, PRESENTATION_GUIDE]
     notes_on = assistant is None or assistant.feature("subject_notes")
     material_on = assistant is None or assistant.feature("study_material")
     try:
@@ -528,6 +536,13 @@ async def _tutor_events(
     options: _Options,
 ) -> AsyncIterator[str]:
     started_at = time.time()
+    typed_now = options.typed[-1] if options.typed else ""
+    urgent = safety.support_reply(typed_now)
+    if urgent:
+        # Before anything that can fail, so it is shown whatever happens next.
+        yield _notice("support", safety.CRISIS_MESSAGE)
+        # These words are not for a search engine or a panel of experts.
+        options = replace(options, web_search="off", team=False)
     chain, unsupported = await asyncio.to_thread(
         _candidates, model, getattr(state, "engine", None)
     )
@@ -549,7 +564,6 @@ async def _tutor_events(
     switch_reason: Optional[str] = (
         "The tutor works with Gemini and offline models only." if unsupported else None
     )
-    typed_now = options.typed[-1] if options.typed else ""
     links = tutor_browse.find_urls(typed_now) if options.web_search != "off" else []
     search_first = options.web_search in ("always", "deep") or bool(links)
     may_search = options.web_search == "auto"
@@ -562,13 +576,18 @@ async def _tutor_events(
 
     while True:
         candidate = chain[index]
+        if urgent and candidate.provider == "local":
+            # The small offline model ignores the danger rule in Hindi and Hinglish.
+            for line in (_meta_event(candidate), *_written_reply(urgent)):
+                yield line
+            return
         sees_images = True
         if candidate.provider == "local":
             sees_images = not has_images or (
                 await cloud_router.local_model_supports_images(candidate.model)
             )
         blind = has_images and not sees_images
-        if switch_reason is not None or blind:
+        if (switch_reason is not None or blind) and not urgent:
             if candidate.provider == "gemini":
                 code = "fallback_model"
                 notice = f"{switch_reason} Trying {candidate.model} instead."
@@ -749,6 +768,11 @@ async def _tutor_events(
             index = next_index
             continue
 
+        if urgent and not answer:
+            # Blocked or empty; "try rephrasing" would be the wrong thing to say.
+            for line in _written_reply(urgent):
+                yield line
+            return
         if checking and not answer:
             yield _sse("team", tutor_team.status(tutor_team.CHECKER, "failed"))
         if not answer and finish_reason != "blocked":
@@ -762,7 +786,8 @@ async def _tutor_events(
             )
             return
         trace_id: Optional[str] = None
-        if answer:
+        # What someone says in distress is not kept in traces or memory.
+        if answer and not urgent:
             try:
                 trace_id = await asyncio.to_thread(
                     _record,
