@@ -90,8 +90,8 @@ def create_candidate_branch(
         clean[path] = content
     if _branch_exists(repo, branch):
         raise PromoteError(f"The branch {branch} already exists.")
-    name = _git(repo, "config", "user.name")
-    email = _git(repo, "config", "user.email")
+    name = _git(repo, "config", "--default", "", "user.name")
+    email = _git(repo, "config", "--default", "", "user.email")
     if not name or not email:
         raise PromoteError("git user.name and user.email must be set.")
     base = _git(repo, "rev-parse", "--verify", f"{base_ref}^{{commit}}")

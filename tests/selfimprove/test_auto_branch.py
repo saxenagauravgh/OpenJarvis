@@ -66,3 +66,14 @@ def test_refuses_existing_file_and_other_branch(repo):
 
 def test_no_branch_means_no_files(repo):
     assert auto_files(repo) == []
+
+
+def test_a_repository_without_a_git_name_works_too(repo, monkeypatch):
+    git(repo, "config", "--unset", "user.name")
+    git(repo, "config", "--unset", "user.email")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    commit = add_auto_tests(repo, {"tests/auto/test_x.py": "X = 1\n"}, "msg")
+    assert git(repo, "log", "-1", "--format=%an <%ae>", commit) == (
+        "Jarvis <jarvis@localhost>"
+    )
