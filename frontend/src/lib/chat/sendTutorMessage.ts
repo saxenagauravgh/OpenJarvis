@@ -15,6 +15,7 @@ import type {
   TeamProgress,
   TokenUsage,
   TutorChoices,
+  StudySource,
   WebSource,
 } from '../../types';
 
@@ -196,6 +197,7 @@ async function streamReply(
   let searching: string | undefined;
   let webSearches: string[] = [];
   let webSources: WebSource[] = [];
+  let studySources: StudySource[] | undefined;
   let team: TeamProgress[] = [];
   const { settings, adultConfirmed, activeAssistantId } = useAppStore.getState();
   const options = requestOptions(
@@ -242,6 +244,9 @@ async function streamReply(
         searching = undefined;
         webSources = mergeSources(webSources, event.items);
         store.patchMessage(convId, reply.id, { content, searching, webSources });
+      } else if (event.type === 'study') {
+        studySources = event.items;
+        store.patchMessage(convId, reply.id, { content, studySources });
       } else if (event.type === 'team') {
         const { type: _type, ...progress } = event;
         team = updateTeam(team, progress);
@@ -292,6 +297,7 @@ async function streamReply(
     searching: undefined,
     webSearches: webSearches.length ? webSearches : undefined,
     webSources: webSources.length ? webSources : undefined,
+    studySources,
     team: team.length ? team : undefined,
     telemetry: {
       engine: provider,

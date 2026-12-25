@@ -225,14 +225,14 @@ def _core_method() -> str:
     return ""
 
 
-def _study_material(request: str) -> str:
+def _study_material(request: str) -> tutor_knowledge.StudyMaterial:
     """The uploaded files and what in them matches *request*; empty if none."""
     try:
         database = core_config.DEFAULT_CONFIG_DIR / "knowledge.db"
-        return tutor_knowledge.study_material([request], database)
+        return tutor_knowledge.read_study_material([request], database)
     except Exception:  # noqa: BLE001 — the tutor still works without uploads
         logger.warning("Could not read the uploaded documents", exc_info=True)
-        return ""
+        return tutor_knowledge.StudyMaterial()
 
 
 def system_instruction(
@@ -253,7 +253,7 @@ def system_instruction(
         safety.CRISIS_RULE,
         _core_method() if tutor else "",
         tutor_knowledge.PRESENTATION_GUIDE,
-        _study_material("") if tutor else "",
+        _study_material("").text if tutor else "",
         f"{_RECAP_HEADER}\n{earlier}" if earlier else "",
         voice_rules(tutor, languages, detail),
     ]
@@ -999,9 +999,16 @@ class LiveBridge:
                 except Exception as exc:  # noqa: BLE001 — answer without it
                     logger.warning("Voice web search failed: %s", type(exc).__name__)
             if call.name == tutor_knowledge.STUDY_TOOL_NAME:
-                found = await asyncio.to_thread(_study_material, query)
-                if self._attached:
-                    found = "\n\n".join([*self._attached, found or ""]).strip()
+                material = await asyncio.to_thread(_study_material, query)
+                if material.sources:
+                    self._emit(
+                        {
+                            "type": "study",
+                            "turnId": turn_id,
+                            "items": list(material.sources),
+                        }
+                    )
+                found = "\n\n".join([*self._attached, material.text]).strip()
                 response = (
                     {"result": found}
                     if found

@@ -145,6 +145,12 @@ export interface WebSource {
   url: string;
 }
 
+/** An uploaded document the tutor looked in, with the pages it was given. */
+export interface StudySource {
+  title: string;
+  pages: number[];
+}
+
 export type TeamMember = 'physics' | 'chemistry' | 'maths' | 'solver' | 'checker';
 
 /** How one member of the expert team is getting on with a reply. */
@@ -188,6 +194,7 @@ export interface ChatMessage {
   webSearches?: string[];
   /** Web pages shown under a reply; never sent back as history. */
   webSources?: WebSource[];
+  studySources?: StudySource[];
   /** Progress of the expert team on this reply. */
   team?: TeamProgress[];
   /** A settings change proposed with this reply. */

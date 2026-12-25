@@ -379,22 +379,25 @@ async def test_nothing_can_read_it(monkeypatch):
 
 
 @pytest.fixture
-def uploads(monkeypatch):
+def uploads(monkeypatch, tmp_path):
     pytest.importorskip("fastapi")
     pytest.importorskip("multipart")
-    pytest.importorskip("pdfplumber")
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from openjarvis.connectors.store import KnowledgeStore
     from openjarvis.server import upload_router
 
     stored: list[tuple[str, dict]] = []
 
-    class Store:
+    class Store(KnowledgeStore):
         def store(self, chunk, **kwargs):
             stored.append((chunk, kwargs))
+            return super().store(chunk, **kwargs)
 
-    monkeypatch.setattr(upload_router, "_get_store", Store)
+    monkeypatch.setattr(
+        upload_router, "_get_store", lambda: Store(tmp_path / "knowledge.db")
+    )
     app = FastAPI()
     app.include_router(upload_router.router)
     client = TestClient(app)
@@ -448,8 +451,8 @@ def test_only_scanned_pages_of_a_mixed_pdf_are_ocred(uploads, tesseract):
 
     assert body["ocr_pages"] == 2 and body["warning"] is None
     assert len(tesseract.commands) == 2
-    text = uploads.stored[0][0]
-    assert text.split("\n\n") == ["scan before", TYPED, "scan after"]
+    found = [(text, kwargs["metadata"]["page"]) for text, kwargs in uploads.stored]
+    assert found == [("scan before", 1), (TYPED, 2), ("scan after", 3)]
 
 
 def test_uploads_use_gemini_when_online(uploads, gemini, tesseract):

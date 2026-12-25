@@ -1,20 +1,28 @@
-"""Upload / Paste router for ingesting documents into the knowledge store."""
+"""Study Material: add, list, look inside, replace and delete documents.
+
+A document is stored as passages. Each passage of a PDF remembers its page, and
+each document the hash of its content, so the same file is never kept twice.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import logging
+import re
 import uuid
-from typing import List, NamedTuple, Optional
+from datetime import datetime, timezone
+from typing import Any, List, NamedTuple, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
 from openjarvis.connectors.store import KnowledgeStore
 from openjarvis.core.config import DEFAULT_CONFIG_DIR
 from openjarvis.engine import google_common
-from openjarvis.server import ocr
+from openjarvis.server import ocr, pdf_text
+from openjarvis.server.glossary import clean
 from openjarvis.server.origin import require_trusted_origin
 
 logger = logging.getLogger(__name__)
@@ -65,30 +73,11 @@ def _chunk_text(text: str, max_chars: int = 1000) -> List[str]:
 
 
 def _extract_pdf_pages(data: bytes) -> List[str]:
-    """The text layer of each page of a PDF, using pdfplumber or PyPDF2."""
-    # Try pdfplumber first
+    """The usable text layer of each page of a PDF."""
     try:
-        import pdfplumber  # type: ignore[import-untyped]
-
-        with pdfplumber.open(io.BytesIO(data)) as pdf:
-            return [p.extract_text() or "" for p in pdf.pages]
-    except ImportError:
-        pass
-
-    # Fall back to PyPDF2
-    try:
-        from PyPDF2 import PdfReader  # type: ignore[import-untyped]
-
-        reader = PdfReader(io.BytesIO(data))
-        return [p.extract_text() or "" for p in reader.pages]
-    except ImportError:
-        raise HTTPException(
-            status_code=500,
-            detail=(
-                "PDF parsing requires pdfplumber or PyPDF2. "
-                "Install one with: pip install pdfplumber"
-            ),
-        )
+        return pdf_text.read_pages(data)
+    except pdf_text.PdfReaderMissing as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from None
 
 
 def _extract_text_from_docx(data: bytes) -> str:
@@ -108,8 +97,16 @@ def _extract_text_from_docx(data: bytes) -> str:
         )
 
 
-class _FileText(NamedTuple):
+class _Part(NamedTuple):
+    """Text from one page, from a few scanned pages read together, or neither."""
+
     text: str
+    first: Optional[int] = None
+    last: Optional[int] = None
+
+
+class _FileText(NamedTuple):
+    parts: List[_Part]
     ocr_pages: int = 0
     #: Some pages that needed OCR could not be read.
     incomplete: bool = False
@@ -118,6 +115,7 @@ class _FileText(NamedTuple):
 async def _read_pdf(data: bytes, allow_cloud: bool) -> _FileText:
     """A PDF's text, with OCR for the pages that have no real text layer."""
     pages = await asyncio.to_thread(_extract_pdf_pages, data)
+    parts = {i: _Part(text, i + 1, i + 1) for i, text in enumerate(pages)}
     scanned = [i for i, text in enumerate(pages) if ocr.is_empty_page(text)]
     read, incomplete = 0, False
     if scanned:
@@ -131,11 +129,12 @@ async def _read_pdf(data: bytes, allow_cloud: bool) -> _FileText:
         else:
             for section in reading.sections:
                 for index in section.pages:
-                    pages[index] = ""
-                pages[section.pages[0]] = section.text
+                    parts.pop(index, None)
+                first, last = section.pages[0], section.pages[-1]
+                parts[first] = _Part(section.text, first + 1, last + 1)
             read, incomplete = reading.pages_read, reading.truncated
-    text = "\n\n".join(page for page in pages if page.strip())
-    return _FileText(text, read, incomplete)
+    found = [parts[i] for i in sorted(parts) if parts[i].text.strip()]
+    return _FileText(found, read, incomplete)
 
 
 async def _read_file(data: bytes, ext: str, allow_cloud: bool) -> _FileText:
@@ -143,16 +142,17 @@ async def _read_file(data: bytes, ext: str, allow_cloud: bool) -> _FileText:
     if ext == ".pdf":
         return await _read_pdf(data, allow_cloud)
     if ext == ".docx":
-        return _FileText(await asyncio.to_thread(_extract_text_from_docx, data))
+        text = await asyncio.to_thread(_extract_text_from_docx, data)
+        return _FileText([_Part(text)])
     if ext in _IMAGE_EXTENSIONS:
         mime = google_common.sniff_image_mime(data)
         reading = await ocr.read_pages(data, mime, allow_cloud=allow_cloud)
         found = reading.result()
-        return _FileText(found.text, reading.pages_read, found.truncated)
+        return _FileText([_Part(found.text)], reading.pages_read, found.truncated)
     try:
-        return _FileText(data.decode("utf-8"))
+        return _FileText([_Part(data.decode("utf-8-sig"))])
     except UnicodeDecodeError:
-        return _FileText(data.decode("latin-1"))
+        return _FileText([_Part(data.decode("latin-1"))])
 
 
 def _nothing_read(filename: str, needed_ocr: bool) -> str:
@@ -169,6 +169,87 @@ def _get_store() -> KnowledgeStore:
     """Return a KnowledgeStore pointing at the default knowledge DB."""
     db_path = DEFAULT_CONFIG_DIR / "knowledge.db"
     return KnowledgeStore(db_path=db_path)
+
+
+def _chunks(parts: List[_Part]) -> List[tuple[str, dict]]:
+    """Passages with the pages each came from, in reading order."""
+    found: List[tuple[str, dict]] = []
+    for part in parts:
+        where = {"page": part.first, "page_end": part.last} if part.first else {}
+        found += [(chunk, where) for chunk in _chunk_text(clean(part.text))]
+    return found
+
+
+def _titles(store: KnowledgeStore, but_not: List[str]) -> set[str]:
+    """The names in use, leaving out the documents *but_not*."""
+    rows = store._conn.execute(
+        "SELECT DISTINCT doc_id, title FROM knowledge_chunks WHERE source = 'upload' "
+        "AND deleted_at IS NULL"
+    ).fetchall()
+    return {row["title"] for row in rows if row["doc_id"] not in but_not}
+
+
+def _free_title(title: str, taken: set[str]) -> str:
+    """*title*, numbered if another document already has it."""
+    if title not in taken:
+        return title
+    stem, dot, ext = title.rpartition(".")
+    if not dot or not re.fullmatch(r"[A-Za-z0-9]{1,5}", ext):
+        stem, dot, ext = title, "", ""
+    number = 2
+    while f"{stem} ({number}){dot}{ext}" in taken:
+        number += 1
+    return f"{stem} ({number}){dot}{ext}"
+
+
+class _Saved(NamedTuple):
+    chunks: int
+    title: str
+    #: The same content was there before and has been replaced.
+    again: bool
+
+
+def _save(
+    store: KnowledgeStore,
+    parts: List[_Part],
+    *,
+    title: str,
+    doc_type: str,
+    digest: str,
+    replaces: str = "",
+) -> _Saved:
+    """Store one document. Older copies go only once the new one is complete."""
+    chunks = _chunks(parts)
+    if not chunks:
+        return _Saved(0, title, False)
+    same = [
+        row["doc_id"]
+        for row in store._conn.execute(
+            "SELECT DISTINCT doc_id FROM knowledge_chunks WHERE source = 'upload' "
+            "AND json_extract(metadata, '$.file_hash') = ?",
+            (digest,),
+        ).fetchall()
+    ]
+    old = list(dict.fromkeys([*same, *([replaces] if replaces else [])]))
+    title = _free_title(title, _titles(store, old))
+    doc_id = str(uuid.uuid4())
+    try:
+        for index, (chunk, where) in enumerate(chunks):
+            store.store(
+                chunk,
+                source="upload",
+                doc_type=doc_type,
+                doc_id=doc_id,
+                title=title,
+                chunk_index=index,
+                metadata={**where, "file_hash": digest},
+            )
+    except Exception:
+        store.delete(doc_id)
+        raise
+    for older in old:
+        store.delete(older)
+    return _Saved(len(chunks), title, bool(same))
 
 
 # ---------------------------------------------------------------------------
@@ -202,22 +283,17 @@ async def ingest_paste(body: PasteRequest) -> IngestResponse:
     if not text:
         raise HTTPException(status_code=400, detail="Content is empty")
 
-    store = _get_store()
-    doc_id = str(uuid.uuid4())
-    chunks = _chunk_text(text)
-
-    for idx, chunk in enumerate(chunks):
-        store.store(
-            chunk,
-            source="upload",
+    with _get_store() as store:
+        saved = await asyncio.to_thread(
+            _save,
+            store,
+            [_Part(text)],
+            title=body.title.strip() or "Pasted text",
             doc_type="paste",
-            doc_id=doc_id,
-            title=body.title or "Pasted text",
-            chunk_index=idx,
+            digest=hashlib.sha256(text.encode("utf-8", "replace")).hexdigest(),
         )
-
-    logger.info("Ingested %d chunks from pasted text (doc_id=%s)", len(chunks), doc_id)
-    return IngestResponse(chunks_added=len(chunks))
+    logger.info("Ingested %d chunks from pasted text", saved.chunks)
+    return IngestResponse(chunks_added=saved.chunks)
 
 
 @router.post("/ingest/files", response_model=IngestResponse)
@@ -225,10 +301,12 @@ async def ingest_files(
     files: List[UploadFile] = File(...),
     title: Optional[str] = Form(None),
     adultConfirmed: Optional[str] = Form(None),
+    replaces: Optional[str] = Form(None),
 ) -> IngestResponse:
     """Ingest uploaded files into the knowledge store.
 
-    Without ``adultConfirmed=true`` scans are read on this computer only.
+    Without ``adultConfirmed=true`` scans are read on this computer only. A
+    single file may take the place of the document whose id is *replaces*.
     """
     # Google's terms require adults, so nothing is sent there unconfirmed.
     allow_cloud = adultConfirmed == "true"
@@ -248,59 +326,146 @@ async def ingest_files(
             )
         named.append((upload, filename, ext))
 
-    store = _get_store()
+    if replaces and len(named) != 1:
+        raise HTTPException(status_code=400, detail="Choose one file to replace it.")
+
     total_chunks = 0
     ocr_pages = 0
     warnings: List[str] = []
 
-    for upload, filename, ext in named:
-        needs_ocr = ext == ".pdf" or ext in _IMAGE_EXTENSIONS
-        try:
-            found = await _read_file(await upload.read(), ext, allow_cloud)
-            text = found.text.strip()
-            if not text:
+    with _get_store() as store:
+        if replaces and not _is_upload(store, replaces):
+            raise _missing()
+        for upload, filename, ext in named:
+            needs_ocr = ext == ".pdf" or ext in _IMAGE_EXTENSIONS
+            wanted = filename
+            if title and title.strip():
+                name = title.strip()
+                # One title for several files would make them look like one.
+                wanted = name if len(named) == 1 else f"{name}: {filename}"
+            try:
+                data = await upload.read()
+                found = await _read_file(data, ext, allow_cloud)
+                saved = await asyncio.to_thread(
+                    _save,
+                    store,
+                    found.parts,
+                    title=wanted,
+                    doc_type=ext.lstrip("."),
+                    digest=hashlib.sha256(data).hexdigest(),
+                    replaces=replaces or "",
+                )
+            except HTTPException:
+                raise
+            except Exception as exc:  # one bad file must not lose the others
+                google_common.log_failure(logger, "Could not ingest a file", exc)
+                warnings.append(
+                    f'"{filename}" could not be read or saved. It may be damaged or '
+                    "password-protected."
+                )
+                continue
+            if not saved.chunks:
                 warnings.append(_nothing_read(filename, needs_ocr))
                 continue
 
-            doc_id = str(uuid.uuid4())
-            doc_title = title or filename
-            chunks = _chunk_text(text)
-
-            for idx, chunk in enumerate(chunks):
-                store.store(
-                    chunk,
-                    source="upload",
-                    doc_type=ext.lstrip("."),
-                    doc_id=doc_id,
-                    title=doc_title,
-                    chunk_index=idx,
+            total_chunks += saved.chunks
+            ocr_pages += found.ocr_pages
+            if saved.again and not replaces:
+                warnings.append(
+                    f'"{filename}" was already in Study Material, so it was read '
+                    "again instead of being added twice."
                 )
-        except HTTPException:
-            raise
-        except Exception as exc:  # one bad file must not lose the others
-            google_common.log_failure(logger, "Could not ingest a file", exc)
-            warnings.append(
-                f'"{filename}" could not be read or saved. It may be damaged or '
-                "password-protected."
-            )
-            continue
-
-        total_chunks += len(chunks)
-        ocr_pages += found.ocr_pages
-        if found.incomplete:
-            warnings.append(
-                f'Only part of "{filename}" was added: some scanned pages could '
-                f"not be read (at most {ocr.MAX_PAGES} are read per file)."
-            )
-        logger.info(
-            "Ingested %d chunks from file %s (doc_id=%s)",
-            len(chunks),
-            filename,
-            doc_id,
-        )
+            elif saved.title != wanted:
+                warnings.append(
+                    f'Another file is already called "{wanted}", so this one was '
+                    f'added as "{saved.title}".'
+                )
+            if found.incomplete:
+                warnings.append(
+                    f'Only part of "{filename}" was added: some scanned pages could '
+                    f"not be read (at most {ocr.MAX_PAGES} are read per file)."
+                )
+            logger.info("Ingested %d chunks from an uploaded file", saved.chunks)
 
     return IngestResponse(
         chunks_added=total_chunks,
         ocr_pages=ocr_pages,
         warning=" ".join(warnings) or None,
     )
+
+
+def _is_upload(store: KnowledgeStore, doc_id: str) -> bool:
+    return bool(
+        store._conn.execute(
+            "SELECT 1 FROM knowledge_chunks WHERE doc_id = ? AND source = 'upload' "
+            "AND deleted_at IS NULL LIMIT 1",
+            (doc_id,),
+        ).fetchone()
+    )
+
+
+def _missing() -> HTTPException:
+    return HTTPException(status_code=404, detail="That file is not here any more.")
+
+
+@router.get("/files")
+def list_files() -> dict[str, Any]:
+    """Every document in Study Material, newest first."""
+    with _get_store() as store:
+        rows = store._conn.execute(
+            "SELECT doc_id, title, doc_type, COUNT(*) AS passages, "
+            "MAX(json_extract(metadata, '$.page_end')) AS pages, "
+            "MAX(created_at) AS added FROM knowledge_chunks "
+            "WHERE source = 'upload' AND deleted_at IS NULL "
+            "GROUP BY doc_id ORDER BY added DESC, MAX(rowid) DESC"
+        ).fetchall()
+    return {
+        "files": [
+            {
+                "id": row["doc_id"],
+                "title": row["title"] or "Uploaded document",
+                "type": row["doc_type"],
+                "passages": row["passages"],
+                #: The last page with text; null if page numbers are not known.
+                "pages": row["pages"],
+                "added": datetime.fromtimestamp(
+                    row["added"], tz=timezone.utc
+                ).isoformat(),
+            }
+            for row in rows
+        ]
+    }
+
+
+@router.get("/files/{doc_id}")
+def read_file(
+    doc_id: str,
+    start: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+) -> dict[str, Any]:
+    """Some of the text that was read from a document, to check it."""
+    with _get_store() as store:
+        if not _is_upload(store, doc_id):
+            raise _missing()
+        rows = store._conn.execute(
+            "SELECT content, json_extract(metadata, '$.page') AS page, "
+            "COUNT(*) OVER () AS total FROM knowledge_chunks "
+            "WHERE doc_id = ? AND source = 'upload' AND deleted_at IS NULL "
+            "ORDER BY chunk_index LIMIT ? OFFSET ?",
+            (doc_id, limit, start),
+        ).fetchall()
+    return {
+        "passages": [{"page": row["page"], "text": row["content"]} for row in rows],
+        "total": rows[0]["total"] if rows else 0,
+    }
+
+
+@router.delete("/files/{doc_id}")
+def delete_file(doc_id: str) -> dict[str, bool]:
+    """Remove a document from Study Material. The original file is untouched."""
+    with _get_store() as store:
+        # Checked first: other sources keep their documents in the same place.
+        if not _is_upload(store, doc_id):
+            raise _missing()
+        store.delete(doc_id)
+    return {"deleted": True}

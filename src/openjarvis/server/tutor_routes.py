@@ -9,6 +9,7 @@ It talks to the model itself (no server agent) and streams server-sent events:
 ``meta``       ``{"model", "provider": "gemini"|"local"}``
 ``searching``  ``{"query"}``
 ``sources``    ``{"items": [{"title", "url"}]}``, numbered as they are cited
+``study``      ``{"items": [{"title", "pages"}]}``, the uploads that were searched
 ``team``       ``{"member": "physics"|"chemistry"|"maths"|"solver"|"checker",
                "label", "status": "working"|"done"|"failed"}``
 ``action``     ``{"setting", "value"}`` (a settings change to confirm)
@@ -76,8 +77,8 @@ from openjarvis.server.routes import (
 from openjarvis.server.tutor_knowledge import (
     PRESENTATION_GUIDE,
     add_to_system,
+    read_study_material,
     select_notes,
-    study_material,
 )
 
 logger = logging.getLogger("openjarvis.server.tutor")
@@ -165,6 +166,8 @@ class _Options:
     #: trace label, and nothing goes into the tutor's shared memory.
     tutor: bool = True
     agent: str = "tutor"
+    #: The uploaded documents, with pages, that the instructions quote.
+    study: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -243,15 +246,16 @@ def _conversation(turns: list[TutorMessage]) -> list[Message]:
 
 def _with_reference_notes(
     messages: list[Message], assistant: Optional[assistants.Assistant] = None
-) -> list[Message]:
+) -> tuple[list[Message], tuple[dict, ...]]:
     """Append the relevant subject and teaching notes to the system prompt.
 
     The danger rule and presentation guide are for every assistant. Subject notes
     and Study Material only for an assistant with those features (the tutor, by
-    default).
+    default). Also returns which uploaded documents the text came from.
     """
     questions = [m.text for m in messages if m.role == Role.USER and m.text]
     parts: list[str] = [safety.CRISIS_RULE, PRESENTATION_GUIDE]
+    sources: tuple[dict, ...] = ()
     notes_on = assistant is None or assistant.feature("subject_notes")
     material_on = assistant is None or assistant.feature("study_material")
     try:
@@ -261,11 +265,13 @@ def _with_reference_notes(
         logger.warning("Could not add tutor reference notes", exc_info=True)
     try:
         if questions and material_on:
-            parts.append(study_material(questions, DEFAULT_CONFIG_DIR / "knowledge.db"))
+            found = read_study_material(questions, DEFAULT_CONFIG_DIR / "knowledge.db")
+            parts.append(found.text)
+            sources = found.sources
     except Exception:
         logger.warning("Could not read the uploaded documents", exc_info=True)
     notes = "\n\n".join(part for part in parts if part)
-    return add_to_system(messages, notes) if notes else messages
+    return (add_to_system(messages, notes) if notes else messages), sources
 
 
 def _without_images(messages: list[Message]) -> list[Message]:
@@ -557,6 +563,8 @@ async def _tutor_events(
         yield _notice("support", safety.CRISIS_MESSAGE)
         # These words are not for a search engine or a panel of experts.
         options = replace(options, web_search="off", team=False)
+    elif options.study:
+        yield _sse("study", {"items": list(options.study)})
     chain, unsupported = await asyncio.to_thread(
         _candidates, model, getattr(state, "engine", None)
     )
@@ -978,7 +986,10 @@ async def tutor_chat(body: TutorChatRequest, request: Request):
     messages = await asyncio.to_thread(
         assistants.apply_identity, messages, assistant, getattr(state, "config", None)
     )
-    messages = await asyncio.to_thread(_with_reference_notes, messages, assistant)
+    messages, study = await asyncio.to_thread(
+        _with_reference_notes, messages, assistant
+    )
+    options = replace(options, study=study)
 
     return StreamingResponse(
         _guarded(_tutor_events(model, messages, query, state, options)),

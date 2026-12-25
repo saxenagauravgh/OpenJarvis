@@ -1,5 +1,11 @@
 /** Web search and expert team: what is asked for, and what comes back. */
-import type { TeamMember, TeamProgress, TutorChoices, WebSource } from '../../types';
+import type {
+  StudySource,
+  TeamMember,
+  TeamProgress,
+  TutorChoices,
+  WebSource,
+} from '../../types';
 
 export type WebSearchMode = 'auto' | 'always' | 'deep' | 'off';
 
@@ -62,6 +68,40 @@ export function safeSources(items: unknown): WebSource[] {
     sources.set(url, { title: title || new URL(url).hostname, url });
   }
   return [...sources.values()];
+}
+
+/** The usable documents among whatever arrived, each title once with all its pages. */
+export function safeStudySources(items: unknown): StudySource[] {
+  if (!Array.isArray(items)) return [];
+  const found = new Map<string, Set<number>>();
+  for (const item of items) {
+    const title = typeof item?.title === 'string' ? item.title.replace(/\s+/g, ' ').trim() : '';
+    if (!title) continue;
+    const pages = found.get(title) ?? new Set<number>();
+    for (const page of Array.isArray(item.pages) ? item.pages : []) {
+      if (Number.isInteger(page) && page > 0) pages.add(page);
+    }
+    found.set(title, pages);
+  }
+  return [...found].map(([title, pages]) => ({
+    title,
+    pages: [...pages].sort((a, b) => a - b),
+  }));
+}
+
+export const mergeStudySources = (known: StudySource[], found: StudySource[]): StudySource[] =>
+  safeStudySources([...known, ...found]);
+
+/** "p. 212", "pp. 3-5, 9", or nothing when the pages are not known. */
+export function pageLabel(pages: number[]): string {
+  const runs: [number, number][] = [];
+  for (const page of pages) {
+    const last = runs[runs.length - 1];
+    if (last && page === last[1] + 1) last[1] = page;
+    else runs.push([page, page]);
+  }
+  const text = runs.map(([from, to]) => (from === to ? `${from}` : `${from}-${to}`)).join(', ');
+  return text && `${pages.length > 1 ? 'pp.' : 'p.'} ${text}`;
 }
 
 /** Add newly found sources after those already listed, so numbers do not move. */

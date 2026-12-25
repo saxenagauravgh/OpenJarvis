@@ -27,6 +27,7 @@ from openjarvis.core.events import EventBus  # noqa: E402
 from openjarvis.server import live_session, safety  # noqa: E402
 from openjarvis.server.app import create_app  # noqa: E402
 from openjarvis.server.live_session import LiveBridge, Turn  # noqa: E402
+from openjarvis.server.tutor_knowledge import StudyMaterial  # noqa: E402
 
 URL = "/v1/voice/live"
 FAKE_KEY = "AIzaFAKE-test-key-0123456789"
@@ -941,7 +942,9 @@ def test_voice_reads_study_material_and_speaks_about_it(
     client, gemini, monkeypatch, preamble
 ):
     def study(request):
-        return f"## Files in Study Material\n- notes.pdf ({request})"
+        text = f"## Files in Study Material\n- notes.pdf ({request})"
+        shown = ({"title": "notes.pdf", "pages": [3]},) if request else ()
+        return StudyMaterial(text, shown)
 
     monkeypatch.setattr(live_session, "_study_material", study)
     with client.websocket_connect(URL) as ws:
@@ -952,6 +955,9 @@ def test_voice_reads_study_material_and_speaks_about_it(
             assert ws.receive_bytes() == b"hm"
         session.push(tool("read_study_material", {"request": "my notes"}, "r1"))
         wait_until(lambda: len(session.responses) == 1)
+        shown = event(ws)
+        assert shown["type"] == "study"
+        assert shown["items"] == [{"title": "notes.pdf", "pages": [3]}]
         # The answer about the file belongs to the same turn.
         session.push(done(), said("Your notes say"), done())
         assert event(ws)["turnId"] == 1
@@ -964,7 +970,9 @@ def test_voice_reads_study_material_and_speaks_about_it(
 
 
 def test_voice_says_so_when_nothing_is_uploaded(client, gemini, monkeypatch):
-    monkeypatch.setattr(live_session, "_study_material", lambda request: "")
+    monkeypatch.setattr(
+        live_session, "_study_material", lambda request: StudyMaterial()
+    )
     with client.websocket_connect(URL) as ws:
         ready(ws)
         session = gemini.sessions[0]

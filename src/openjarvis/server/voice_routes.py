@@ -16,6 +16,7 @@ Server to client: binary frames of 24 kHz mono PCM16LE and these JSON events:
 ``action``         ``{"turnId", "setting", "value"}`` (a proposal to confirm)
 ``searching``      ``{"turnId", "query"}``
 ``sources``        ``{"turnId", "items": [{"title", "url"}]}``
+``study``          ``{"turnId", "items": [{"title", "pages"}]}``, uploads searched
 ``interrupted``    ``{"turnId"}``
 ``turn_complete``  ``{"turnId"}``
 ``error``          ``{"code", "message", "retryable"}``

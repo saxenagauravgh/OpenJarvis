@@ -27,6 +27,7 @@ from openjarvis.server import (  # noqa: E402
     tutor_routes,
 )
 from openjarvis.server.app import create_app  # noqa: E402
+from openjarvis.server.tutor_knowledge import StudyMaterial  # noqa: E402
 
 FAKE_KEY = "AIzaFAKE-test-key-0123456789"
 PERSONA = "PERSONA-MARKER: you are the adult JEE tutor."
@@ -102,7 +103,11 @@ def gemini(home, monkeypatch):
     fake = FakeGemini()
     monkeypatch.setattr(google_common, "create_client", fake.factory)
     monkeypatch.setattr(tutor_routes, "select_notes", lambda q: NOTES_MARK)
-    monkeypatch.setattr(tutor_routes, "study_material", lambda q, db: MATERIAL_MARK)
+    monkeypatch.setattr(
+        tutor_routes,
+        "read_study_material",
+        lambda q, db: StudyMaterial(MATERIAL_MARK),
+    )
     return fake
 
 

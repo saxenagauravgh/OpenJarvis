@@ -1,0 +1,133 @@
+# English terms: the same words in Hindi (NCERT usage) and as typed in Hinglish.
+# A question that uses any one of them also finds passages that use the others.
+# A term in brackets is looked for, but not recognised in a question.
+friction: घर्षण, gharshan, gharsan
+force: बल, bal
+motion: गति, gati
+velocity: वेग, veg
+speed: चाल, raftaar, raftar
+acceleration: त्वरण, tvaran, twaran
+displacement: विस्थापन, visthapan
+distance: दूरी, doori
+mass: द्रव्यमान, dravyaman
+weight: भार, bhaar
+momentum: संवेग, samveg
+impulse: आवेग
+inertia: जड़त्व, जड़त्व, jadatva, jadtva
+moment of inertia: जड़त्व आघूर्ण, जड़त्व आघूर्ण, jadatva aghurn
+torque: बल आघूर्ण, bal aghurn
+rotation, rotational motion: घूर्णन, घूर्णी, ghurnan, ghoornan
+angular: कोणीय, koniya
+circular motion: वृत्तीय गति, vrittiya gati
+projectile: प्रक्षेप्य, prakshepya
+gravitation, gravity: गुरुत्वाकर्षण, गुरुत्वीय, gurutvakarshan
+work: कार्य, karya
+energy: ऊर्जा, urja, oorja
+kinetic energy: गतिज ऊर्जा, gatij urja
+potential energy: स्थितिज ऊर्जा, sthitij urja
+power: शक्ति, shakti
+collision: संघट्ट, टक्कर, takkar
+pressure: दाब, daab
+density: घनत्व, ghanatva
+fluid: तरल, taral
+surface tension: पृष्ठ तनाव, prishth tanav
+viscosity: श्यानता, shyanata
+elasticity: प्रत्यास्थता, pratyasthata
+temperature: ताप, तापमान, taapman
+heat: ऊष्मा, ushma, ooshma
+thermodynamics: ऊष्मागतिकी, ushmagatiki
+oscillation, simple harmonic motion, shm: दोलन, सरल आवर्त गति, dolan, saral avart gati
+wave: तरंग, तरंगें, tarang
+frequency: आवृत्ति, avritti
+wavelength: तरंगदैर्ध्य, तरंगदैर्घ्य, tarangdairghya
+sound: ध्वनि, dhwani
+light: प्रकाश, prakash
+reflection: परावर्तन, paravartan
+refraction: अपवर्तन, apvartan
+interference: व्यतिकरण, vyatikaran
+diffraction: विवर्तन, vivartan
+lens: लेंस
+mirror: दर्पण, darpan
+charge: आवेश, aavesh
+electric field: विद्युत क्षेत्र, vidyut kshetra
+electric current: विद्युत धारा, vidyut dhara
+current: धारा, dhara
+potential: विभव, vibhav
+resistance: प्रतिरोध, pratirodh
+capacitor: संधारित्र, sandharitra
+magnetic field: चुंबकीय क्षेत्र, चुम्बकीय क्षेत्र, chumbakiya kshetra
+electromagnetic induction, emi: विद्युत चुंबकीय प्रेरण, विद्युतचुंबकीय प्रेरण
+nucleus: नाभिक, nabhik
+photoelectric effect: प्रकाश विद्युत प्रभाव, प्रकाश-विद्युत प्रभाव
+semiconductor: अर्धचालक, ardhchalak
+atom: परमाणु, parmanu
+molecule: अणु, anu
+element: तत्व, तत्त्व, tatva
+compound: यौगिक, yaugik
+mixture: मिश्रण, mishran
+solution: विलयन, vilayan
+concentration: सांद्रता, सान्द्रता, sandrata
+mole concept: मोल, मोल अवधारणा
+chemical bonding: रासायनिक आबंध, रासायनिक आबंधन, rasayanik bandhan
+reaction: अभिक्रिया, abhikriya
+equilibrium: साम्य, साम्यावस्था, samyavastha
+acid: अम्ल, aml
+base: क्षार, क्षारक, kshar
+salt: लवण, lavan
+oxidation: ऑक्सीकरण, उपचयन, upchayan
+reduction: अपचयन, apchayan
+electrochemistry: वैद्युत रसायन, विद्युत रसायन
+chemical kinetics: रासायनिक बलगतिकी, rasayanik balgatiki
+catalyst: उत्प्रेरक, utprerak
+periodic table: आवर्त सारणी, avart sarni
+hydrocarbon: हाइड्रोकार्बन
+metal: धातु, dhatu
+organic chemistry: कार्बनिक रसायन, karbanik rasayan
+gas: गैस
+function: फलन, phalan
+series: श्रेणी, shreni
+hybridisation: संकरण, sankaran
+conservation: संरक्षण, sanrakshan
+colour, color: रंग
+sulphur, sulfur: गंधक, सल्फर
+aluminium, aluminum: ऐलुमिनियम, एल्युमिनियम
+electron: इलेक्ट्रॉन
+energy level, orbit: कक्षा, कक्षाएँ
+radioactivity, radioactive decay: रेडियोधर्मिता, रेडियोधर्मी क्षय, रेडियोऐक्टिवता
+half life: अर्ध आयु, अर्धायु, ardh aayu
+escape velocity: पलायन वेग, palayan veg
+capacitance: धारिता, dharita
+radius: त्रिज्या, trijya
+diameter: व्यास, vyas
+angle: कोण, kon
+triangle: त्रिभुज, tribhuj
+limit: सीमा
+continuity: सांतत्य, संततता, santatya
+derivative, differentiation: अवकलन, अवकलज, avkalan, avkalaj
+integration, integral: समाकलन, samakalan
+differential equation: अवकल समीकरण, avkal samikaran
+equation: समीकरण, samikaran
+quadratic equation: द्विघात समीकरण, dwighat samikaran
+root: मूल
+matrix: आव्यूह, aavyuh
+determinant: सारणिक, sarnik
+vector: सदिश, sadish
+probability: प्रायिकता, prayikta
+permutation: क्रमचय, kramchay
+combination: संचय, sanchay
+binomial theorem: द्विपद प्रमेय, dwipad pramey
+arithmetic progression, arithmetic sequence, (AP): समांतर श्रेणी, समान्तर श्रेणी, samantar shreni
+geometric progression, geometric sequence, (GP): गुणोत्तर श्रेणी, gunottar shreni
+trigonometry: त्रिकोणमिति, trikonmiti
+circle: वृत्त, vritt
+parabola: परवलय, parvalay
+ellipse: दीर्घवृत्त, dirghvritt
+hyperbola: अतिपरवलय, atiparvalay
+straight line: सरल रेखा, saral rekha
+area: क्षेत्रफल, kshetrafal
+volume: आयतन, aayatan
+complex number: सम्मिश्र संख्या, sammishra sankhya
+set: समुच्चय, samuchchay
+relation: संबंध, सम्बन्ध
+law: नियम, niyam
+newton: न्यूटन

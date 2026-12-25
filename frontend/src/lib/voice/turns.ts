@@ -4,9 +4,9 @@
  * anything written on the board, with any web search and its sources). Pure:
  * the caller applies the changes.
  */
-import { addQuery, mergeSources } from '../chat/web';
+import { addQuery, mergeSources, mergeStudySources } from '../chat/web';
 import { parseAction } from '../setting-actions';
-import type { ChatMessage, WebSource } from '../../types';
+import type { ChatMessage, StudySource, WebSource } from '../../types';
 import type { ServerMessage } from './protocol';
 
 export type TurnEvent =
@@ -19,6 +19,7 @@ export type TurnEvent =
           | 'action'
           | 'searching'
           | 'sources'
+          | 'study'
           | 'interrupted'
           | 'turn_complete';
       }
@@ -42,6 +43,7 @@ interface Turn {
   searching?: boolean;
   webSearches?: string[];
   webSources?: WebSource[];
+  studySources?: StudySource[];
   stopped?: boolean;
   done?: boolean;
 }
@@ -207,6 +209,12 @@ export function reduceTurns(
     } else if ('searching' in over) {
       reply(over);
     }
+    return save();
+  }
+
+  if (event.type === 'study') {
+    turn.studySources = mergeStudySources(turn.studySources ?? [], event.items);
+    reply({ studySources: turn.studySources });
     return save();
   }
 

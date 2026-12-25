@@ -1,8 +1,8 @@
 /** The wire format of the live voice socket, /v1/voice/live. */
 import { getBase } from '../api';
 import { buildTutorHistory } from '../chat/history';
-import { safeSources } from '../chat/web';
-import type { ChatMessage, WebSource } from '../../types';
+import { safeSources, safeStudySources } from '../chat/web';
+import type { ChatMessage, StudySource, WebSource } from '../../types';
 
 export type LiveRole = 'user' | 'assistant';
 
@@ -25,6 +25,7 @@ export type ServerMessage =
   | { type: 'action'; turnId: string; setting: string; value: string }
   | { type: 'searching'; turnId: string; query: string }
   | { type: 'sources'; turnId: string; items: WebSource[] }
+  | { type: 'study'; turnId: string; items: StudySource[] }
   | { type: 'interrupted'; turnId: string }
   | { type: 'turn_complete'; turnId: string }
   | { type: 'error'; code: string; message: string; retryable: boolean };
@@ -85,6 +86,10 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
   if (data.type === 'sources') {
     if (!Array.isArray(data.items)) return null;
     return { type: 'sources', turnId, items: safeSources(data.items) };
+  }
+  if (data.type === 'study') {
+    const items = safeStudySources(data.items);
+    return items.length ? { type: 'study', turnId, items } : null;
   }
   if (data.type === 'action') {
     const setting = text(data.setting);

@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { motion } from 'motion/react';
+import { StudyDocuments } from '../components/StudyDocuments';
 import { useAppStore } from '../lib/store';
 import {
   fetchManagedAgents,
@@ -2320,6 +2321,7 @@ function MemorySection() {
 // ---------------------------------------------------------------------------
 
 function StudyMaterialPage() {
+  const [version, setVersion] = useState(0);
   return (
     <div className="flex-1 overflow-y-auto px-6 py-10">
       <div className="max-w-xl mx-auto">
@@ -2328,8 +2330,8 @@ function StudyMaterialPage() {
             Study Material
           </h1>
           <p className="text-sm mt-2" style={{ color: 'var(--color-text-secondary)' }}>
-            Add your notes, books and question papers. The tutor reads them when you ask about
-            them. They are kept on this Mac; the parts that match your question are sent to Google
+            Add your notes, books and question papers. The tutor looks in them when you ask a
+            question, and tells you the page. They are kept on this Mac; the parts that match your question are sent to Google
             with it.
           </p>
         </header>
@@ -2337,8 +2339,9 @@ function StudyMaterialPage() {
           className="rounded-xl p-5"
           style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}
         >
-          <UploadForm simple />
+          <UploadForm simple onDone={() => setVersion((n) => n + 1)} />
         </div>
+        <StudyDocuments version={version} />
       </div>
     </div>
   );

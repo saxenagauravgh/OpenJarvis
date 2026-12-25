@@ -4,10 +4,11 @@ import type {
   SSEEvent,
   TeamProgress,
   TokenUsage,
+  StudySource,
   WebSource,
 } from '../types';
 import { getBase, authHeaders, isLocalAuthFailure, LOCAL_LOCKED_MESSAGE, reportLocalServerLocked } from './api';
-import { safeSources, TEAM_MEMBERS, type WebSearchMode } from './chat/web';
+import { safeSources, safeStudySources, TEAM_MEMBERS, type WebSearchMode } from './chat/web';
 import { timeZoneHeaders } from './timezone';
 
 /**
@@ -95,6 +96,7 @@ export type TutorEvent =
   | { type: 'notice'; code: string; message: string }
   | { type: 'searching'; query: string }
   | { type: 'sources'; items: WebSource[] }
+  | { type: 'study'; items: StudySource[] }
   | ({ type: 'team' } & TeamProgress)
   /** A settings change the tutor proposes; the user decides. */
   | { type: 'action'; setting: string; value: string }
@@ -169,6 +171,10 @@ function parseTutorEvent({ event, data }: SSEEvent): TutorEvent | undefined {
     case 'sources': {
       const items = safeSources(payload.items);
       return items.length ? { type: 'sources', items } : undefined;
+    }
+    case 'study': {
+      const items = safeStudySources(payload.items);
+      return items.length ? { type: 'study', items } : undefined;
     }
     case 'team': {
       const member = TEAM_MEMBERS.find((m) => m === payload.member);
