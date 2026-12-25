@@ -17,7 +17,7 @@ from typing import Callable, Mapping, Sequence
 
 from openjarvis.selfimprove.roles import Problem
 
-DEFAULT_MODEL = "nvidia/nvidia/nemotron-3-ultra-550b-a55b"
+DEFAULT_MODEL = "nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b"
 MAX_OUTPUT_BYTES = 2_000_000
 MAX_DIFF_CHARS = 100_000
 

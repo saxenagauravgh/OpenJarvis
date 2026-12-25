@@ -288,6 +288,8 @@ exclude = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Tests written by Jarvis itself run only inside the self-improvement sandbox.
+addopts = "--ignore=tests/auto"
 markers = [
     "amd: requires AMD GPU",
     "apple: requires Apple Silicon",

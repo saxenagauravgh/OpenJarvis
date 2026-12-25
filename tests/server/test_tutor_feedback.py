@@ -147,3 +147,23 @@ def test_foreign_origin_rejected(setup):
     )
     assert resp.status_code == 403
     assert store.get(trace_id).feedback is None
+
+
+def test_stats_count_thumbs(setup):
+    client, store, state = setup
+    assert client.get("/v1/feedback/stats", headers=AUTH).json()["with_feedback"] == 0
+    ids = [_tutor_trace(state) for _ in range(3)]
+    for trace_id, score in zip(ids, (1.0, 1.0, 0.0)):
+        client.post(
+            "/v1/feedback", json={"trace_id": trace_id, "score": score}, headers=AUTH
+        )
+    stats = client.get("/v1/feedback/stats", headers=AUTH).json()
+    assert stats["total"] == 3
+    assert stats["with_feedback"] == 3
+    assert stats["positive"] == 2 and stats["negative"] == 1
+    assert stats["mean_score"] == pytest.approx(0.6667, abs=1e-3)
+
+
+def test_stats_need_the_key(setup):
+    client, _, _ = setup
+    assert client.get("/v1/feedback/stats").status_code == 401

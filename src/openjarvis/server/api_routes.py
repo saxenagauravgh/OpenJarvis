@@ -1257,8 +1257,31 @@ async def submit_feedback(req: FeedbackScoreRequest, request: Request):
 
 @feedback_router.get("/stats")
 async def feedback_stats(request: Request):
-    """Get feedback statistics."""
-    return {"total": 0, "mean_score": 0.0}
+    """Get feedback statistics (thumbs up/down on recorded answers)."""
+    empty = {
+        "total": 0,
+        "with_feedback": 0,
+        "mean_score": 0.0,
+        "positive": 0,
+        "negative": 0,
+    }
+    shared = getattr(request.app.state, "trace_store", None)
+    if shared is not None:
+        try:
+            return shared.feedback_stats()
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+    from openjarvis.core.config import DEFAULT_CONFIG_DIR
+    from openjarvis.traces.store import TraceStore
+
+    db_path = DEFAULT_CONFIG_DIR / "traces.db"
+    if not db_path.exists():
+        return empty
+    store = TraceStore(db_path)
+    try:
+        return store.feedback_stats()
+    finally:
+        store.close()
 
 
 # ---- Optimize routes ----
