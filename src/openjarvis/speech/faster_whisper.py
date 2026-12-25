@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+from inspect import signature
 from typing import List, Optional
 
 from openjarvis.core.registry import SpeechRegistry
@@ -28,6 +29,7 @@ class FasterWhisperBackend(SpeechBackend):
     """Local speech-to-text using Faster-Whisper (CTranslate2)."""
 
     backend_id = "faster-whisper"
+    supports_hotwords = True
 
     def __init__(
         self,
@@ -101,6 +103,7 @@ class FasterWhisperBackend(SpeechBackend):
         *,
         format: str = "wav",
         language: Optional[str] = None,
+        hotwords: Optional[str] = None,
     ) -> TranscriptionResult:
         """Transcribe audio bytes using Faster-Whisper."""
         try:
@@ -118,9 +121,12 @@ class FasterWhisperBackend(SpeechBackend):
 
                 # Skip silence and noise, which Whisper otherwise "hears" as
                 # invented words.
-                kwargs = {"vad_filter": True}
+                kwargs: dict = {"vad_filter": True}
                 if language:
                     kwargs["language"] = language
+                # Older supported Faster-Whisper releases lack this keyword.
+                if hotwords and "hotwords" in signature(model.transcribe).parameters:
+                    kwargs["hotwords"] = hotwords
 
                 segments_iter, info = model.transcribe(tmp.name, **kwargs)
                 segments_list = list(segments_iter)

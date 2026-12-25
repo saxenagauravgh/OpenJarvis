@@ -14,7 +14,7 @@ def allowed_languages(setting: str) -> list[str]:
 
 
 def transcribe_in(
-    backend: Any, audio: bytes, *, format: str, allowed: list[str]
+    backend: Any, audio: bytes, *, format: str, allowed: list[str], **extra: Any
 ) -> Any:
     """Transcribe, keeping the result within *allowed* languages.
 
@@ -22,7 +22,7 @@ def transcribe_in(
     detected, and audio detected as anything else is transcribed again.
     """
     forced = allowed[0] if len(allowed) == 1 else None
-    result = backend.transcribe(audio, format=format, language=forced)
+    result = backend.transcribe(audio, format=format, language=forced, **extra)
     heard = (result.language or "").lower()
     if len(allowed) < 2 or not heard or heard in allowed:
         return result
@@ -30,4 +30,4 @@ def transcribe_in(
         retry = "hi"
     else:
         retry = allowed[0]
-    return backend.transcribe(audio, format=format, language=retry)
+    return backend.transcribe(audio, format=format, language=retry, **extra)
