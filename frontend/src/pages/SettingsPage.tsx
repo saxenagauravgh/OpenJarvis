@@ -38,6 +38,7 @@ import {
   type MemoryStats,
 } from '../lib/api';
 import { isAutoUpdateDisabled, setAutoUpdateDisabled } from '../components/Desktop/UpdateChecker';
+import { ProxySettings } from '../components/Desktop/ProxySettings';
 
 const CLOUD_KEY_STATUS_CHANGED = 'openjarvis-cloud-key-status-changed';
 
@@ -604,6 +605,13 @@ export function SettingsPage() {
               />
             </SettingRow>
           </Section>
+
+          {/* Network proxy (desktop app) */}
+          {isTauri() && (
+            <Section title="Network proxy">
+              <ProxySettings />
+            </Section>
+          )}
 
           {/* Inference source */}
           <Section title="Inference source">
