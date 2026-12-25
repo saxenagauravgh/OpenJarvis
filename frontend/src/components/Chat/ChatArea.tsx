@@ -15,10 +15,9 @@ import {
   sendTutorMessage,
 } from '../../lib/chat/sendTutorMessage';
 import { followUps, type FollowUp } from '../../lib/chat/follow-ups';
-import { dueToday } from '../../lib/practice';
 import { FollowUps } from './FollowUps';
 import { toast } from 'sonner';
-import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X, FileDown, PencilLine } from 'lucide-react';
+import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X, FileDown, FileText } from 'lucide-react';
 import { saveAsPdf } from '../../lib/export-pdf';
 import { announceSaved, canSaveFiles, saveAnswers } from '../../lib/save-file';
 import { listConnectors } from '../../lib/connectors-api';
@@ -234,17 +233,6 @@ export function ChatArea() {
 
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
 
-  // Questions waiting in the mistake book, for the button on the start screen.
-  const [due, setDue] = useState(0);
-  useEffect(() => {
-    if (!isEmpty || !isTutor) return;
-    let shown = true;
-    void dueToday().then((count) => shown && setDue(count));
-    return () => {
-      shown = false;
-    };
-  }, [isEmpty, isTutor]);
-
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
 
   return (
@@ -339,8 +327,8 @@ export function ChatArea() {
             </h2>
             <p className="text-sm text-center max-w-sm mb-6" style={{ color: 'var(--color-text-secondary)' }}>
               {isTutor
-                ? 'Your JEE Physics, Chemistry and Maths tutor, for adults (18+). Type a question or attach a photo of one.'
-                : `${assistantName(activeAssistant)}: ${activeAssistant?.description || 'your assistant'} (adults, 18+). Type a message to start.`}
+                ? 'Your Physics, Chemistry and Maths tutor for teaching Class 10 to JEE (adults, 18+). Press Talk and speak, type a question, or attach a photo of one.'
+                : `${assistantName(activeAssistant)}: ${activeAssistant?.description || 'your assistant'} (adults, 18+). Press Talk and speak, or type a message.`}
             </p>
 
             {/* Quick action hints */}
@@ -361,7 +349,7 @@ export function ChatArea() {
               </button>
               {isTutor && (
               <button
-                onClick={() => navigate('/practice')}
+                onClick={() => navigate('/worksheets')}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs cursor-pointer transition-colors"
                 style={{
                   background: 'var(--color-bg-secondary)',
@@ -371,8 +359,8 @@ export function ChatArea() {
                 onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--color-accent)')}
                 onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--color-border)')}
               >
-                <PencilLine size={14} style={{ color: 'var(--color-accent)' }} />
-                {due ? `Practice: ${due} to review today` : 'Practise questions'}
+                <FileText size={14} style={{ color: 'var(--color-accent)' }} />
+                Make a worksheet
               </button>
               )}
               {developerMode && (

@@ -145,12 +145,14 @@ describe('fallback to the Standard voice', () => {
     expect(handlers.onNotice.mock.calls[0][0]).toContain('Standard voice');
   };
 
-  it('happens when the microphone is refused', async () => {
+  it('is no help when the microphone is refused, so the setting is named', async () => {
     microphone = async () => {
       throw new Error('NotAllowedError');
     };
     const { handlers, socket, store } = await begin();
-    expectFallback(handlers);
+    expect(handlers.onFallback).not.toHaveBeenCalled();
+    expect(handlers.onEnd).toHaveBeenCalledTimes(1);
+    expect(handlers.onNotice.mock.calls).toEqual([[expect.stringContaining('System Settings')]]);
     expect(socket()).toBeUndefined();
     expect(contextClosed).toBe(true);
     expect(store.getState().conversations).toEqual([]);
@@ -354,6 +356,15 @@ describe('a live session', () => {
     const saved = store.getState().conversations.find((c) => c.id === first)!;
     expect(saved.messages[0]).toMatchObject({ content: 'Half', stopped: true });
   });
+});
+
+it('stops when another assistant is chosen, as the voice would stay the old one', async () => {
+  const { socket, store, handlers } = await begin();
+  socket().ready();
+  store.setState({ activeAssistantId: 'cook' });
+  expect(handlers.onEnd).toHaveBeenCalledTimes(1);
+  expect(handlers.onNotice.mock.calls[0][0]).toContain('changed the assistant');
+  released();
 });
 
 describe('highlighting in live voice', () => {

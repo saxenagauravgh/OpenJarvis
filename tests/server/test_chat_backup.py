@@ -35,6 +35,15 @@ def test_a_backup_can_be_listed_and_read_back(client, tmp_path):
     assert stat.S_IMODE(stored.stat().st_mode) == 0o600
 
 
+def test_a_later_copy_of_the_day_keeps_what_is_gone(client):
+    first = [{"id": "a", "title": "old"}, {"id": "b"}]
+    client.post(URL, json={"chats": first})
+    client.post(URL, json={"chats": [{"id": "a", "title": "new"}]})
+    (listed,) = client.get(URL).json()["backups"]
+    kept = client.get(f"{URL}/{listed['date']}").json()["chats"]
+    assert kept == [{"id": "a", "title": "new"}, {"id": "b"}]
+
+
 def test_only_the_newest_days_are_kept(client, tmp_path):
     for day in range(1, 20):
         chat_backup.save([{"id": "x"}], f"2026-01-{day:02d}")

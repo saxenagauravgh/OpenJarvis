@@ -168,6 +168,14 @@ async def test_non_gateway_status_is_preserved(respx_mock, status, method) -> No
         engine.close()
 
 
+def test_nvidia_is_not_contacted_without_a_key(monkeypatch) -> None:
+    monkeypatch.delenv("NIM_API_KEY", raising=False)
+    monkeypatch.delenv("NIM_HOST", raising=False)
+    engine = NIMEngine()
+    monkeypatch.setattr(engine, "_client", None)
+    assert engine.health() is False
+
+
 def test_health_falls_back_to_models(respx_mock) -> None:
     respx_mock.get(f"{_HOST}/v1/health/ready").mock(return_value=httpx.Response(404))
     models = respx_mock.get(f"{_HOST}/v1/models").mock(

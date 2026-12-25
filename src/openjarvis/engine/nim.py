@@ -287,6 +287,9 @@ class NIMEngine(InferenceEngine):
         return [m["id"] for m in data.get("data", [])]
 
     def health(self) -> bool:
+        if self._host == self._default_host and not self._api_key:
+            # NVIDIA's own service is of no use without a key: do not contact it.
+            return False
         try:
             resp = self._client.get(
                 f"{self._api_prefix}/health/ready",

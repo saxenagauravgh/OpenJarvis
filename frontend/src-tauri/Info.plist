@@ -4,6 +4,12 @@
 <dict>
   <key>NSMicrophoneUsageDescription</key>
   <string>OpenJarvis uses the microphone so you can talk to Jarvis by voice.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Jarvis reads the study folder you choose and saves your PDFs in Documents.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Jarvis reads the study folder you choose, if it is in Downloads.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Jarvis reads the study folder you choose, if it is on the Desktop.</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <!-- The desktop API URL is user-configurable, so it cannot be represented

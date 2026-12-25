@@ -11,20 +11,15 @@ import {
   Cpu,
   Rocket,
   Bot,
-  Sun,
-  Moon,
-  Monitor,
   Loader2,
   ScrollText,
   Database,
   FileText,
   Library,
-  Radar,
   UserCog,
   PencilLine,
 } from 'lucide-react';
 import { ConversationList } from './ConversationList';
-import { modelName } from '../../lib/model-capabilities';
 import { useAppStore } from '../../lib/store';
 
 export function Sidebar() {
@@ -42,12 +37,6 @@ export function Sidebar() {
   const deepResearch = useAppStore((s) => s.deepResearch);
 
   const settings = useAppStore((s) => s.settings);
-  const updateSettings = useAppStore((s) => s.updateSettings);
-
-  const ThemeIcon = { light: Sun, dark: Moon, hud: Radar, system: Monitor }[settings.theme] ?? Monitor;
-  const nextTheme = (
-    { light: 'dark', dark: 'hud', hud: 'system', system: 'light' } as const
-  )[settings.theme] ?? 'light';
   const developerMode = settings.developerMode;
 
   const messages = useAppStore((s) => s.messages);
@@ -73,7 +62,7 @@ export function Sidebar() {
     { path: '/logs', icon: ScrollText, label: 'Logs' },
     { path: '/settings', icon: Settings, label: 'Settings' },
     { path: '/get-started', icon: Rocket, label: 'Get Started' },
-  ].filter((item) => developerMode || ['/', '/study', '/practice', '/worksheets', '/assistants', '/settings'].includes(item.path));
+  ].filter((item) => developerMode || ['/', '/study', '/worksheets', '/assistants', '/settings'].includes(item.path));
 
   return (
     <>
@@ -117,16 +106,6 @@ export function Sidebar() {
             </button>
             <div className="flex items-center gap-1">
               <button
-                onClick={() => updateSettings({ theme: nextTheme })}
-                className="p-2 rounded-lg transition-colors cursor-pointer"
-                style={{ color: 'var(--color-text-secondary)' }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--color-bg-tertiary)')}
-                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                title={`Theme: ${settings.theme} (click for ${nextTheme})`}
-              >
-                <ThemeIcon size={16} />
-              </button>
-              <button
                 onClick={handleNewChat}
                 className="p-2 rounded-lg transition-colors cursor-pointer"
                 style={{ color: 'var(--color-text-secondary)' }}
@@ -140,9 +119,9 @@ export function Sidebar() {
           </div>
 
           {/* Model badge */}
+          {developerMode && (
           <button
-            onClick={() => (developerMode ? setCommandPaletteOpen(true) : navigate('/settings'))}
-            title={developerMode ? undefined : 'Change the AI model in Settings'}
+            onClick={() => setCommandPaletteOpen(true)}
             className="mx-3 mb-2 flex items-center gap-2 px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer"
             style={{
               background: 'var(--color-bg-secondary)',
@@ -164,9 +143,7 @@ export function Sidebar() {
               >
                 {deepResearch
                   ? 'Deep Research'
-                  : developerMode
-                    ? selectedModel || serverInfo?.model || 'Select model'
-                    : `AI model: ${modelName(selectedModel) || 'none'}`}
+                  : selectedModel || serverInfo?.model || 'Select model'}
               </span>
               {modelLoading && (
                 <span className="text-[10px] block text-left" style={{ color: 'var(--color-accent)' }}>
@@ -174,7 +151,7 @@ export function Sidebar() {
                 </span>
               )}
             </div>
-            {!modelLoading && developerMode && (
+            {!modelLoading && (
               <kbd
                 className="text-[10px] px-1.5 py-0.5 rounded font-mono"
                 style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-tertiary)' }}
@@ -183,6 +160,7 @@ export function Sidebar() {
               </kbd>
             )}
           </button>
+          )}
 
           {/* Search */}
           <div className="px-3 mb-2">

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ShieldCheck, ShieldX } from 'lucide-react';
 
 export const FREE_TIER_NOTICE =
-  "On Google's free tier, what you type or upload may be used by Google and read by human reviewers. Don't send personal or sensitive information.";
+  "On Google's free tier, what you type or upload may be used by Google and read by human reviewers. Don't send personal or sensitive information. If you teach, never include your student's name, school, photo or voice.";
 
 export function AgeGateView({
   blocked,

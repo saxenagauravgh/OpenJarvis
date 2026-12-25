@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { TUTOR_MODELS } from '../lib/model-capabilities';
 import { ChatBackups } from '../components/ChatBackups';
+import { chatsIn } from '../lib/chat-backup';
+import { toast } from 'sonner';
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
@@ -39,7 +41,6 @@ import {
   type InferenceSource,
   type MemoryStats,
 } from '../lib/api';
-import { isAutoUpdateDisabled, setAutoUpdateDisabled } from '../components/Desktop/UpdateChecker';
 
 const CLOUD_KEY_STATUS_CHANGED = 'openjarvis-cloud-key-status-changed';
 
@@ -238,6 +239,36 @@ type MemoryStatus =
   | { kind: 'ready'; stats: MemoryStats }
   | { kind: 'error'; message: string };
 
+function Switch({
+  name,
+  on,
+  disabled,
+  onChange,
+}: {
+  name: string;
+  on: boolean;
+  disabled?: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-label={name}
+      aria-checked={on}
+      disabled={disabled}
+      onClick={() => onChange(!on)}
+      className="px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-default"
+      style={{
+        background: on ? 'var(--color-accent)' : 'var(--color-bg-secondary)',
+        color: on ? 'var(--color-on-accent)' : 'var(--color-text-secondary)',
+      }}
+    >
+      {on ? 'On' : 'Off'}
+    </button>
+  );
+}
+
 export function MemoryStatusRow({
   status,
   onRetry,
@@ -304,27 +335,6 @@ export function SettingsPage() {
   const [speechBackendAvailable, setSpeechBackendAvailable] = useState<boolean | null>(null);
   const [ttsBackend, setTtsBackend] = useState<{ available: boolean; backend?: string; voice_id?: string } | null>(null);
   const [saved, setSaved] = useState(false);
-
-  const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(() => !isAutoUpdateDisabled());
-  const [updateCheckState, setUpdateCheckState] = useState<'idle' | 'checking' | 'available' | 'latest'>('idle');
-
-  const handleAutoUpdateToggle = useCallback((enabled: boolean) => {
-    setAutoUpdateEnabled(enabled);
-    setAutoUpdateDisabled(!enabled);
-  }, []);
-
-  const handleCheckNow = useCallback(async () => {
-    if (!(window as any).__TAURI_INTERNALS__) return;
-    setUpdateCheckState('checking');
-    try {
-      const { check } = await import('@tauri-apps/plugin-updater');
-      const update = await check();
-      setUpdateCheckState(update ? 'available' : 'latest');
-      setTimeout(() => setUpdateCheckState('idle'), 4000);
-    } catch {
-      setUpdateCheckState('idle');
-    }
-  }, []);
 
   const [memoryStatus, setMemoryStatus] = useState<MemoryStatus>({ kind: 'loading' });
   const memoryRequestId = useRef(0);
@@ -431,21 +441,20 @@ export function SettingsPage() {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.json';
-    input.onchange = (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
+    input.onchange = async () => {
+      const file = input.files?.[0];
       if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        try {
-          const data = JSON.parse(ev.target?.result as string);
-          if (data.version === 1) {
-            localStorage.setItem('openjarvis-conversations', JSON.stringify(data));
-            useAppStore.getState().loadConversations();
-            showSaved();
-          }
-        } catch {}
-      };
-      reader.readAsText(file);
+      try {
+        const chats = chatsIn(await file.text());
+        const added = useAppStore.getState().restoreConversations(chats);
+        toast.success(
+          added
+            ? `${added} ${added === 1 ? 'chat was' : 'chats were'} added.`
+            : 'All chats in this file are here already.',
+        );
+      } catch (problem) {
+        toast.error(problem instanceof Error ? problem.message : 'This file could not be read.');
+      }
     };
     input.click();
   };
@@ -488,24 +497,6 @@ export function SettingsPage() {
         <div className="flex flex-col gap-4">
           {/* Appearance */}
           <Section title="Appearance">
-            <SettingRow
-              label="Developer mode"
-              description="Show the dashboard, agents, logs, system panel and technical details"
-            >
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.developerMode}
-                onClick={() => { updateSettings({ developerMode: !settings.developerMode }); showSaved(); }}
-                className="px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer"
-                style={{
-                  background: settings.developerMode ? 'var(--color-accent)' : 'var(--color-bg-secondary)',
-                  color: settings.developerMode ? 'var(--color-on-accent)' : 'var(--color-text-secondary)',
-                }}
-              >
-                {settings.developerMode ? 'On' : 'Off'}
-              </button>
-            </SettingRow>
             <SettingRow label="Theme" description="Choose how Jarvis looks">
               <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--color-bg-secondary)' }}>
                 {themeOptions.map((opt) => {
@@ -544,6 +535,7 @@ export function SettingsPage() {
                 <option value="large">Large</option>
               </select>
             </SettingRow>
+            {settings.developerMode && (
             <SettingRow
               label="Time zone"
               description={`Dates and times in answers use this zone. Now: ${resolveTimeZone(settings.timeZone)} (${utcOffsetLabel(resolveTimeZone(settings.timeZone))})`}
@@ -565,6 +557,7 @@ export function SettingsPage() {
                 ))}
               </select>
             </SettingRow>
+            )}
           </Section>
 
           <Section title="Tutor">
@@ -589,6 +582,16 @@ export function SettingsPage() {
                   <option key={model.id} value={model.id}>{model.name}</option>
                 ))}
               </select>
+            </SettingRow>
+            <SettingRow
+              label="Expert team"
+              description="Several experts work on each typed answer. Slower, and it uses several times more of your Gemini limit."
+            >
+              <Switch
+                name="Expert team"
+                on={settings.expertTeam}
+                onChange={(expertTeam) => { updateSettings({ expertTeam }); showSaved(); }}
+              />
             </SettingRow>
             <SettingRow label="Gemini key" description="Connects the tutor to Google Gemini">
               <button
@@ -746,20 +749,22 @@ export function SettingsPage() {
               label="Web search"
               description="Let the tutor search the web. Searches send your question to free search engines (DuckDuckGo first)."
             >
-              <button
-                type="button"
-                role="switch"
-                aria-label="Web search"
-                aria-checked={settings.webSearchEnabled}
-                onClick={() => { updateSettings({ webSearchEnabled: !settings.webSearchEnabled }); showSaved(); }}
-                className="px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer"
-                style={{
-                  background: settings.webSearchEnabled ? 'var(--color-accent)' : 'var(--color-bg-secondary)',
-                  color: settings.webSearchEnabled ? 'var(--color-on-accent)' : 'var(--color-text-secondary)',
-                }}
-              >
-                {settings.webSearchEnabled ? 'On' : 'Off'}
-              </button>
+              <Switch
+                name="Web search"
+                on={settings.webSearchEnabled}
+                onChange={(webSearchEnabled) => { updateSettings({ webSearchEnabled }); showSaved(); }}
+              />
+            </SettingRow>
+            <SettingRow
+              label="Read the web pages found"
+              description="Searches for every typed question and reads the best pages before answering. Slower."
+            >
+              <Switch
+                name="Read the web pages found"
+                on={settings.webSearchEnabled && settings.webDeep}
+                disabled={!settings.webSearchEnabled}
+                onChange={(webDeep) => { updateSettings({ webDeep }); showSaved(); }}
+              />
             </SettingRow>
             {developer && (
             <SettingRow label="Tavily API key" description="Tavily key for web search tool">
@@ -909,6 +914,8 @@ export function SettingsPage() {
                 <option value="standard">Standard (Rishi, Mac)</option>
               </select>
             </SettingRow>
+            {developer && (
+              <>
             <SettingRow label="Speech-to-Text" description="Enable microphone input for voice dictation">
               <button
                 onClick={() => { updateSettings({ speechEnabled: !settings.speechEnabled }); showSaved(); }}
@@ -963,6 +970,8 @@ export function SettingsPage() {
                 />
               </button>
             </SettingRow>
+              </>
+            )}
             <SettingRow
               label="Talk answers"
               description="How much Jarvis says aloud at once in Talk. Takes effect the next time you start Talk."
@@ -1064,71 +1073,23 @@ export function SettingsPage() {
             </SettingRow>
           </Section>
 
-          {developer && (
-            <>
-          {/* Updates */}
-          <Section title="Updates">
-            <SettingRow label="Auto-update" description="Check for new desktop builds automatically every 30 minutes">
-              <button
-                onClick={() => handleAutoUpdateToggle(!autoUpdateEnabled)}
-                className="relative inline-flex h-5 w-9 items-center rounded-full transition-colors"
-                style={{ background: autoUpdateEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
-              >
-                <span
-                  className="inline-block h-3.5 w-3.5 rounded-full transition-transform"
-                  style={{
-                    background: 'white',
-                    transform: autoUpdateEnabled ? 'translateX(18px)' : 'translateX(2px)',
-                  }}
-                />
-              </button>
-            </SettingRow>
-            <SettingRow label="Check for updates" description="Manually check for a new version right now">
-              <button
-                onClick={handleCheckNow}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors"
-                style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', color: 'var(--color-text)', cursor: 'pointer' }}
-                disabled={updateCheckState === 'checking'}
-              >
-                <RefreshCw size={12} className={updateCheckState === 'checking' ? 'animate-spin' : ''} />
-                {updateCheckState === 'checking' && 'Checking...'}
-                {updateCheckState === 'available' && 'Update available — see banner above'}
-                {updateCheckState === 'latest' && 'Already up to date'}
-                {updateCheckState === 'idle' && 'Check now'}
-              </button>
-            </SettingRow>
-          </Section>
-            </>
-          )}
-
           {/* About */}
           <Section title="About">
-            <div className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-              <p className="mb-2">
-                <span className="font-semibold" style={{ color: 'var(--color-text)' }}>OpenJarvis</span> — your Physics, Chemistry and Maths tutor.
-              </p>
-              <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                Part of Intelligence Per Watt, a research initiative at Stanford SAIL.
-              </p>
-              <div className="flex gap-3 mt-3 text-xs">
-                <a
-                  href="https://openjarvis.stanford.edu/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ color: 'var(--color-accent)' }}
-                >
-                  Project site
-                </a>
-                <a
-                  href="https://open-jarvis.github.io/OpenJarvis/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style={{ color: 'var(--color-accent)' }}
-                >
-                  Documentation
-                </a>
-              </div>
-            </div>
+            <p className="text-sm mb-2" style={{ color: 'var(--color-text-secondary)' }}>
+              <span className="font-semibold" style={{ color: 'var(--color-text)' }}>Jarvis 1.0</span>{' '}
+              &mdash; your Physics, Chemistry and Maths tutor. Made from OpenJarvis, an open-source
+              project.
+            </p>
+            <SettingRow
+              label="Developer mode"
+              description="Show unfinished and technical parts, such as Practice, agents and logs"
+            >
+              <Switch
+                name="Developer mode"
+                on={settings.developerMode}
+                onChange={(developerMode) => { updateSettings({ developerMode }); showSaved(); }}
+              />
+            </SettingRow>
           </Section>
         </div>
       </div>

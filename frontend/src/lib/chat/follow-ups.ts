@@ -37,5 +37,5 @@ export function followUps(question: ChatMessage | undefined, reply: ChatMessage)
   if (reply.notices?.some((notice) => notice.code === 'support')) return [];
   if (question?.role !== 'user') return [];
   if (question.choices?.hint) return AFTER_HINT;
-  return hasMaths(reply.content) || question.files?.length ? [CHECK, SIMILAR] : [];
+  return hasMaths(reply.content) || question.files?.length ? [SIMILAR] : [];
 }

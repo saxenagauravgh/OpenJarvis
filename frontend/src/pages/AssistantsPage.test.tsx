@@ -20,7 +20,12 @@ import { CheckItem, RefusedNotice } from '../components/Assistants/CheckItem';
 import { ConfirmDialog } from '../components/Assistants/ConfirmDialog';
 import { AssistantApiError, CUSTOM_FIXTURE, TUTOR_FIXTURE } from '../lib/assistants';
 
-const page = (open = false) => renderToStaticMarkup(<AssistantsPage initialPanelOpen={open} />);
+const page = (open = false) =>
+  renderToStaticMarkup(
+    <MemoryRouter>
+      <AssistantsPage initialPanelOpen={open} />
+    </MemoryRouter>,
+  );
 
 import { useAppStore } from '../lib/store';
 
@@ -78,29 +83,18 @@ describe('pills per assistant', () => {
       </MemoryRouter>,
     );
 
-  it('shows Web, Deep and Expert team for the tutor', () => {
-    const html = pills();
-    expect(html).toContain('Web');
-    expect(html).toContain('Deep');
-    expect(html).toContain('Expert team');
-  });
-
-  it('hides them all for an assistant without those features', () => {
-    useAppStore.setState({ activeAssistantId: 'cook' });
-    const html = pills();
-    expect(html).not.toContain('Expert team');
-    expect(html).not.toContain('Deep');
-    expect(html).not.toContain('>Web<');
-  });
-
-  it('shows only the web pills when only web search is on', () => {
+  it('shows the web switch where web search is allowed', () => {
+    expect(pills()).toContain('Web');
     useAppStore.setState({
       assistants: [{ ...CUSTOM_FIXTURE, features: { ...CUSTOM_FIXTURE.features, web_search: true } }],
       activeAssistantId: 'cook',
     });
-    const html = pills();
-    expect(html).toContain('Deep');
-    expect(html).not.toContain('Expert team');
+    expect(pills()).toContain('Web');
+  });
+
+  it('hides it for an assistant without web search', () => {
+    useAppStore.setState({ activeAssistantId: 'cook' });
+    expect(pills()).toBe('');
   });
 });
 

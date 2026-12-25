@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
+import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { useAppStore } from '../lib/store';
 import {
@@ -117,6 +118,7 @@ function LanguageFields({
 }
 
 export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?: boolean } = {}) {
+  const navigate = useNavigate();
   const assistants = useAppStore((s) => s.assistants);
   const activeId = useAppStore((s) => s.activeAssistantId);
   const refresh = useAppStore((s) => s.refreshAssistants);
@@ -256,7 +258,9 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
       const wasActive = !!savedId && savedId === activeId;
       await save();
       setNotice(null);
-      toast.success(wasActive ? 'Saved. Your edits are live.' : 'Saved. It is not active yet.');
+      toast.success(
+        wasActive ? 'Saved. Your edits are in use.' : 'Saved. Press Use this assistant to start with it.',
+      );
     });
 
   /** Test and Suggest changes need the saved version: save first, and say so. */
@@ -270,7 +274,7 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
       });
     if ((!savedId || dirty) && savedId && savedId === activeId) {
       setConfirm({
-        message: 'This assistant is in use. Saving makes your edits live.',
+        message: 'This assistant is in use. Your edits work as soon as they are saved.',
         confirmLabel: 'Save and continue',
         onConfirm: () => void go(),
       });
@@ -297,7 +301,7 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
     run('activate', async () => {
       await activate(id);
       await refresh();
-      toast.success('Assistant is now active.');
+      toast.success('This assistant is in use now.');
     });
 
   const doUndo = () =>
@@ -423,8 +427,8 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
                     {(
                       [
                         ['exam', 'Which exam or goal?'],
-                        ['hours_per_day', 'Hours per day you can study'],
-                        ['weak_topics', 'Topics you find hard'],
+                        ['hours_per_day', 'Hours of study per day'],
+                        ['weak_topics', 'Topics that are hard for the student'],
                       ] as const
                     ).map(([key, label]) => (
                       <div key={key} className="flex flex-col gap-1">
@@ -544,8 +548,8 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
                       ? 'Saving...'
                       : dirty || !savedId
                         ? savedId && savedId === activeId
-                          ? 'Save (goes live)'
-                          : 'Save (stays inactive)'
+                          ? 'Save and use'
+                          : 'Save'
                         : 'Saved'}
                   </button>
                   <button type="button" className="oj-btn" disabled={!canSave} onClick={() => void doTest()}>
@@ -574,6 +578,17 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
                     </button>
                   )}
                 </div>
+                {savedId && savedId === activeId && (
+                  <div className="flex flex-wrap items-center gap-2 text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+                    What next?
+                    <button type="button" className="oj-btn" onClick={() => navigate('/')}>
+                      Chat with it
+                    </button>
+                    <button type="button" className="oj-btn" onClick={() => navigate('/study')}>
+                      Give it books to read
+                    </button>
+                  </div>
+                )}
 
                 <div role="status" aria-live="polite">
                   {notice && (
@@ -598,7 +613,7 @@ export function AssistantsPage({ initialPanelOpen = false }: { initialPanelOpen?
                         style={{ border: '1px solid var(--color-border)', background: 'var(--color-bg)' }}
                       >
                         <p className="font-medium" style={{ color: 'var(--color-text)' }}>
-                          Prompt: {r.prompt}
+                          Question: {r.prompt}
                         </p>
                         <p className="whitespace-pre-wrap my-1" style={{ color: 'var(--color-text-secondary)' }}>
                           {r.answer}

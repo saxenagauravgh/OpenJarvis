@@ -687,7 +687,53 @@ impl ChildHandle {
     async fn kill(&mut self) {
         let _ = self.child.kill().await;
     }
+
+    /// Ask the process to end, and kill it if it has not after *patience*.
+    ///
+    /// The Jarvis server is a child of `uv run`, which passes SIGTERM on to it.
+    /// Killing `uv` outright would leave the server running on its own.
+    #[cfg(unix)]
+    async fn stop(&mut self, patience: std::time::Duration) {
+        if let Some(pid) = self.child.id() {
+            let _ = std::process::Command::new("kill")
+                .args(["-TERM", &pid.to_string()])
+                .status();
+            if tokio::time::timeout(patience, self.child.wait()).await.is_ok() {
+                return;
+            }
+        }
+        self.kill().await;
+    }
+
+    #[cfg(not(unix))]
+    async fn stop(&mut self, _patience: std::time::Duration) {
+        self.kill().await;
+    }
 }
+
+/// A server that did not end when asked is still ours: do not leave it behind.
+#[cfg(unix)]
+fn kill_own_leftover() {
+    if let PortConflict::OurOrphan(pid) = classify_port_conflict(JARVIS_PORT) {
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status();
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_own_leftover() {}
+
+/// Shown when the folder with the server's code is not where it was.
+const PROGRAM_FOLDER_MISSING: &str =
+    "Jarvis cannot find its program folder, which is called OpenJarvis and is in \
+     your home folder. If it was moved or renamed, put it back there and open \
+     Jarvis again. Your chats and files are kept somewhere else and are safe.";
+
+/// How long the server may take to end before it is killed.
+const STOP_PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);
+/// The longest that quitting the app may take.
+const QUIT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// Spawn a subprocess whose lifetime cannot escape the async operation that
 /// created it.  Tokio's default is `kill_on_drop(false)`, which means aborting
@@ -737,10 +783,10 @@ impl BackendManager {
             // not-yet-registered child and cannot write config after reset.
             let _ = task.await;
         }
-        if let Some(ref mut h) = self.jarvis {
-            h.kill().await;
+        if let Some(mut server) = self.jarvis.take() {
+            server.stop(STOP_PATIENCE).await;
+            kill_own_leftover();
         }
-        self.jarvis = None;
         if let Some(ref mut h) = self.ollama {
             h.kill().await;
         }
@@ -1562,92 +1608,12 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         return;
     }
 
-    let mut project_root = find_project_root();
+    let project_root = find_project_root();
 
     if project_root.is_none() {
-        // Auto-clone on first launch
-        let git_bin = resolve_bin("git");
-
-        // Check that git is installed
-        if !std::path::Path::new(&git_bin).exists() && git_bin == "git" {
-            let mut s = status.lock().await;
-            s.error = Some(
-                "Could not find 'git'. \
-                 Install it from https://git-scm.com then relaunch."
-                    .into(),
-            );
-            return;
-        }
-
-        let target_path = std::path::PathBuf::from(home_dir()).join("OpenJarvis");
-        let clone_target = target_path.display().to_string();
-
-        // If the directory exists but is not a valid project, don't overwrite
-        if target_path.exists() && !target_path.join("pyproject.toml").exists() {
-            let mut s = status.lock().await;
-            s.error = Some(format!(
-                "{} exists but is not a valid OpenJarvis project. \
-                 Remove it and relaunch, or set OPENJARVIS_ROOT to the correct path.",
-                clone_target,
-            ));
-            return;
-        }
-
-        {
-            let mut s = status.lock().await;
-            s.detail = "Downloading OpenJarvis (first launch)...".into();
-        }
-
-        let mut clone_cmd = tokio::process::Command::new(&git_bin);
-        clone_cmd
-            .args([
-                "clone",
-                "--depth",
-                "1",
-                "https://github.com/open-jarvis/OpenJarvis.git",
-                &clone_target,
-            ])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped());
-        prepare_subprocess_for_appimage(&mut clone_cmd);
-        let clone_result = spawn_owned_child(&mut clone_cmd);
-
-        match clone_result {
-            Ok(child) => match child.wait_with_output().await {
-                Ok(output) if output.status.success() => {
-                    project_root = Some(target_path);
-                }
-                Ok(output) => {
-                    let stderr = String::from_utf8_lossy(&output.stderr);
-                    let mut s = status.lock().await;
-                    s.error = Some(format!(
-                        "Failed to download OpenJarvis: {}. \
-                         Clone manually: git clone https://github.com/open-jarvis/OpenJarvis.git {}",
-                        stderr.trim(),
-                        clone_target,
-                    ));
-                    return;
-                }
-                Err(e) => {
-                    let mut s = status.lock().await;
-                    s.error = Some(format!(
-                        "Failed to download OpenJarvis: {}. \
-                         Clone manually: git clone https://github.com/open-jarvis/OpenJarvis.git {}",
-                        e, clone_target,
-                    ));
-                    return;
-                }
-            },
-            Err(e) => {
-                let mut s = status.lock().await;
-                s.error = Some(format!(
-                    "Could not run git: {}. \
-                     Install git from https://git-scm.com then relaunch.",
-                    e,
-                ));
-                return;
-            }
-        }
+        // Never fetch the original project here: it is not this Jarvis.
+        status.lock().await.error = Some(PROGRAM_FOLDER_MISSING.into());
+        return;
     }
 
     // If something is already serving on our port, decide what to do based
@@ -3800,11 +3766,18 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building OpenJarvis Desktop")
-        .run(move |_app, event| {
-            if let tauri::RunEvent::ExitRequested { .. } = event {
-                let b = backend.clone();
-                tauri::async_runtime::spawn(async move {
-                    b.lock().await.stop_all().await;
+        .run(move |app, event| {
+            // `Exit` also comes with Cmd+Q, which skips `ExitRequested`. The app
+            // is gone after it, so this waits until the server has ended.
+            if let tauri::RunEvent::Exit = event {
+                for window in app.webview_windows().values() {
+                    let _ = window.hide();
+                }
+                tauri::async_runtime::block_on(async {
+                    let _ = tokio::time::timeout(QUIT_PATIENCE, async {
+                        backend.lock().await.stop_all().await;
+                    })
+                    .await;
                 });
             }
         });
@@ -4578,6 +4551,30 @@ mod tests {
 
         let error = listener.accept().unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stopped_server_does_not_live_on_without_its_launcher() {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        // Like `uv run`: the server is a child, and SIGTERM is passed on to it.
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.args([
+            "-c",
+            "trap 'kill $server; exit 0' TERM; sleep 60 & server=$!; echo $server; wait",
+        ])
+        .stdout(std::process::Stdio::piped());
+        let mut child = spawn_owned_child(&mut cmd).unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let server = lines.next_line().await.unwrap().unwrap();
+        let mut handle = super::ChildHandle { child };
+        handle.stop(std::time::Duration::from_secs(5)).await;
+        let alive = std::process::Command::new("kill")
+            .args(["-0", &server])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(!alive.success());
     }
 
     #[tokio::test]

@@ -228,8 +228,9 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
           >
             <XCircle size={16} className="shrink-0 mt-0.5" />
             <div className="min-w-0" style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
-              Jarvis could not start. Your chats are safe. Press Try again. If it keeps
-              happening, restart this computer.
+              Jarvis could not start. Your chats are safe. Check that the internet works and
+              that this Mac has some free space, then press Try again. If it keeps happening,
+              restart this computer.
               <details className="text-xs mt-2">
                 <summary className="cursor-pointer">Details</summary>
                 {status.error}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Lightbulb } from 'lucide-react';
 import { useResearch } from '../../lib/research';
+import { useAppStore } from '../../lib/store';
 import { closeSuggestion, listSuggestions, type Suggestion } from '../../lib/study-material';
 import { BUTTON, CARD, MUTED, PLAIN, problemText, SOFT, TEXT } from './styles';
 
@@ -42,17 +43,19 @@ export function Suggestions({ assistant, version }: { assistant: string; version
   const [items, setItems] = useState<Suggestion[]>([]);
   const [error, setError] = useState('');
   const { busy, suggest } = useResearch();
+  const practice = useAppStore((state) => state.settings.developerMode);
 
   useEffect(() => {
     let left = false;
     listSuggestions(assistant).then(
-      (found) => !left && setItems(found),
+      // Practice is not part of the app for now, and nor are ideas from it.
+      (found) => !left && setItems(found.filter((i) => practice || i.kind === 'answer')),
       () => undefined, // only ideas: the page works without them
     );
     return () => {
       left = true;
     };
-  }, [assistant, version]);
+  }, [assistant, version, practice]);
 
   const close = (id: string) =>
     closeSuggestion(id).then(

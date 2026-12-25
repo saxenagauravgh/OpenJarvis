@@ -118,7 +118,6 @@ export function InputArea() {
   const activeId = useAppStore((s) => s.activeId);
   const selectedModel = useAppStore((s) => s.selectedModel);
   const activeAssistant = useAppStore(selectActiveAssistant);
-  const canHint = !activeAssistant || activeAssistant.builtin;
   const composerDraft = useAppStore((s) => s.composerDraft);
   const setComposerDraft = useAppStore((s) => s.setComposerDraft);
   const streamState = useAppStore((s) => s.streamState);
@@ -131,6 +130,7 @@ export function InputArea() {
   const resetStream = useAppStore((s) => s.resetStream);
   const modelLoading = useAppStore((s) => s.modelLoading);
   const developerMode = useAppStore((s) => s.settings.developerMode);
+  const canHint = developerMode && (!activeAssistant || activeAssistant.builtin);
   // Deep Research is a developer tool; it is off while hidden.
   const deepResearch = useAppStore((s) => s.deepResearch && s.settings.developerMode);
   const setDeepResearch = useAppStore((s) => s.setDeepResearch);
@@ -578,10 +578,17 @@ export function InputArea() {
   const livePhase = live.status?.phase;
   useEffect(() => {
     if (!liveActive || !hasUploaded) return;
-    const ids = attachments.flatMap((item) => (item.file ? [item.file.id] : []));
-    if (!ids.length || !live.sendFiles(ids)) return;
+    const files = attachments.flatMap((item) => (item.file ? [item.file] : []));
+    if (!files.length || !live.sendFiles(files.map((file) => file.id))) return;
     takeUploaded();
-    toast('Jarvis has your file. Ask about it by voice.');
+    if (files.some((file) => file.kind === 'image')) {
+      toast.warning(
+        'Talk cannot see pictures. Read the question out, or stop Talk and attach the picture again.',
+        { duration: 10_000 },
+      );
+    } else {
+      toast('Jarvis has your file. Ask about it by voice.');
+    }
   }, [liveActive, livePhase, hasUploaded, attachments, live, takeUploaded]);
 
   const sendRef = useRef(sendMessage);
@@ -844,15 +851,15 @@ export function InputArea() {
             type="button"
             onClick={toggleConversation}
             aria-pressed={talking}
-            className="hud-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer"
+            className="hud-pill inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-medium transition-colors cursor-pointer"
             style={{
-              background: talking ? 'var(--color-accent-subtle)' : 'transparent',
-              border: `1px solid ${talking ? 'var(--color-accent)' : 'var(--color-border)'}`,
-              color: talking ? 'var(--color-accent)' : 'var(--color-text-tertiary)',
+              background: talking ? 'var(--color-accent-subtle)' : 'var(--color-accent)',
+              border: '1px solid var(--color-accent)',
+              color: talking ? 'var(--color-accent)' : 'var(--color-on-accent)',
             }}
             title={talking ? 'Stop the voice conversation' : 'Talk to Jarvis hands-free: speak, pause, and it answers aloud'}
           >
-            <AudioLines size={12} className={talking ? 'animate-pulse' : undefined} />
+            <AudioLines size={15} className={talking ? 'animate-pulse' : undefined} />
             {conversationLabel}
           </button>
           <WebPills />
@@ -959,12 +966,14 @@ export function InputArea() {
           </button>
         ) : (
           <div className="flex items-center gap-1">
-            <MicButton
-              state={speechState}
-              onClick={handleMicClick}
-              disabled={micDisabled}
-              reason={micReason}
-            />
+            {(developerMode || speechEnabled) && (
+              <MicButton
+                state={speechState}
+                onClick={handleMicClick}
+                disabled={micDisabled}
+                reason={micReason}
+              />
+            )}
             <button
               onClick={() => void sendMessage()}
               disabled={

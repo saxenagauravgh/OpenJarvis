@@ -20,8 +20,8 @@ const reply = (content: string, extra: Partial<ChatMessage> = {}): ChatMessage =
 const labels = (question: ChatMessage | undefined, answer: ChatMessage) =>
   followUps(question, answer).map((item) => item.label);
 
-it('offers practice after a worked problem', () => {
-  const both = ['Check my working', 'Give me a similar one'];
+it('offers another problem after a worked one', () => {
+  const both = ['Give me a similar one'];
   expect(labels(asked(), reply('So $v = 3$.'))).toEqual(both);
   expect(labels(asked(), reply('\\(x\\) is 2'))).toEqual(both);
   expect(labels(asked({ files: [{ id: '1' } as never] }), reply('It is 4.'))).toEqual(both);

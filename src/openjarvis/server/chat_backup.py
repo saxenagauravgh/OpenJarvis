@@ -49,9 +49,27 @@ def _files() -> list[tuple[str, Path]]:
     return sorted(found, reverse=True)
 
 
+def _with_earlier(chats: list[Any], path: Path) -> list[Any]:
+    """*chats* and those that only the copy at *path* has.
+
+    A chat that was deleted, or lost, stays in the copy of its last day.
+    """
+    try:
+        earlier = load(path)
+    except FileNotFoundError:
+        return chats
+    except (OSError, ValueError):
+        logger.warning("Today's chat backup could not be read and is replaced")
+        return chats
+    now = {chat.get("id") for chat in chats if isinstance(chat, dict)}
+    gone = [c for c in earlier if isinstance(c, dict) and c.get("id") not in now]
+    return [*chats, *gone]
+
+
 def save(chats: list[Any], day: str) -> None:
     folder = _folder()
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    chats = _with_earlier(chats, folder / f"chats-{day}.json")
     # Written beside the old copy and swapped in, so a crash cannot spoil it.
     handle, name = tempfile.mkstemp(dir=folder, prefix=".chats-")
     try:

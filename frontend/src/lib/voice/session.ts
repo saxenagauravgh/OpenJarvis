@@ -76,6 +76,10 @@ const workletUrl = (name: string) =>
  * Start a session. Call this directly from the click that asks for it: the
  * browser only lets audio start during a user gesture.
  */
+/** The Standard voice needs the microphone too, so it is no way out. */
+export const MICROPHONE_REFUSED =
+  'Jarvis may not use the microphone. Open System Settings, Privacy & Security, Microphone, turn on OpenJarvis, then press Talk again.';
+
 export function startLiveSession(
   options: { history: LiveHistoryTurn[]; adultConfirmed: boolean; webSearch: 'auto' | 'off'; assistant?: string; detail?: 'full' | 'step' },
   callbacks: LiveSessionCallbacks,
@@ -276,7 +280,7 @@ export function startLiveSession(
           return granted;
         },
         () => {
-          throw new Error('Microphone access denied.');
+          throw new Error(MICROPHONE_REFUSED);
         },
       );
     await Promise.all([

@@ -34,6 +34,23 @@ export function startChatBackups(): () => void {
   return () => clearInterval(timer);
 }
 
+/** The chats in a file made by Export, or in one of the daily copies. */
+export function chatsIn(text: string): Conversation[] {
+  let data: { chats?: unknown; conversations?: unknown } | null;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = null;
+  }
+  const found = data?.chats ?? Object.values(data?.conversations ?? {});
+  const chats = (Array.isArray(found) ? found : []).filter(
+    (chat): chat is Conversation =>
+      typeof chat?.id === 'string' && typeof chat.title === 'string' && Array.isArray(chat.messages),
+  );
+  if (!chats.length) throw new Error('There are no Jarvis chats in this file.');
+  return chats;
+}
+
 export async function listChatBackups(): Promise<ChatBackup[]> {
   const response = await apiFetch('/v1/chat-backups');
   if (!response.ok) throw new Error('The backups could not be read.');

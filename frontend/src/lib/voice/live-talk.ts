@@ -7,7 +7,7 @@ import { useTtsStore } from '../tts';
 import { charIndexAtFraction } from '../caption';
 import { liveWebSearch } from '../chat/web';
 import { liveHistory } from './protocol';
-import { startLiveSession, type LiveEnd, type LiveStatus } from './session';
+import { MICROPHONE_REFUSED, startLiveSession, type LiveEnd, type LiveStatus } from './session';
 import { initialTurns, reduceTurns, type TurnEvent } from './turns';
 
 export interface LiveTalkHandlers {
@@ -90,7 +90,9 @@ export function startLiveTalk(handlers: LiveTalkHandlers): LiveTalk {
       category: 'chat',
       message: `Live voice: ${end.message}`,
     });
-    if (end.beforeReady) {
+    if (end.message === MICROPHONE_REFUSED) {
+      handlers.onNotice(end.message);
+    } else if (end.beforeReady) {
       handlers.onNotice(`Using the Standard voice. Live voice did not start: ${end.message}`);
       handlers.onFallback();
     } else {
@@ -119,11 +121,17 @@ export function startLiveTalk(handlers: LiveTalkHandlers): LiveTalk {
     },
   );
 
-  // The session belongs to one conversation.
+  // The session belongs to one conversation and one assistant.
   unsubscribe = useAppStore.subscribe((state) => {
-    if (creating || state.activeId === conversationId) return;
+    if (creating) return;
+    const otherAssistant = state.activeAssistantId !== app.activeAssistantId;
+    if (state.activeId === conversationId && !otherAssistant) return;
     unsubscribe();
-    handlers.onNotice('Live voice stopped because you changed chats.');
+    handlers.onNotice(
+      otherAssistant
+        ? 'Talk stopped because you changed the assistant. Press Talk to speak with the new one.'
+        : 'Live voice stopped because you changed chats.',
+    );
     session.stop();
   });
 
