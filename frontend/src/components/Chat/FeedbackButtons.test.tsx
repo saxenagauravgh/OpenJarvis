@@ -40,6 +40,10 @@ describe('FeedbackButtons rendering', () => {
     expect(out).toContain('type="button"');
   });
 
+  it('shows them for a Talk answer that was kept', () => {
+    expect(html(msg({ live: true }))).toContain('This answer was not helpful');
+  });
+
   it('marks the chosen rating as pressed', () => {
     const out = html(msg({ rating: 'down' }));
     expect(out.match(/aria-pressed="true"/g)).toHaveLength(1);
@@ -48,7 +52,7 @@ describe('FeedbackButtons rendering', () => {
 
   it.each([
     ['no trace id', { traceId: undefined }],
-    ['live transcript', { live: true }],
+    ['Talk before the answer is kept', { live: true, traceId: undefined }],
     ['failed reply', { error: { code: 'x', message: 'y', retryable: true } }],
     ['stopped reply', { stopped: true }],
     ['empty reply', { content: '' }],

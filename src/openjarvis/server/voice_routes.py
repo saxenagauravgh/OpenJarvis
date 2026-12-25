@@ -19,6 +19,7 @@ Server to client: binary frames of 24 kHz mono PCM16LE and these JSON events:
 ``study``          ``{"turnId", "items": [{"title", "pages"}]}``, uploads searched
 ``interrupted``    ``{"turnId"}``
 ``turn_complete``  ``{"turnId"}``
+``kept``           ``{"turnId", "traceId"}``, the answer can be rated
 ``error``          ``{"code", "message", "retryable"}``
 
 ``reason`` is ``go_away`` or ``connection_lost`` when reconnecting, and
@@ -33,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from contextlib import suppress
 from typing import Any, Optional
 
@@ -117,6 +119,29 @@ async def _refuse(
         await websocket.close(code=close_code)
 
 
+def _keeper(store: Any, assistant: assistants.Assistant) -> Optional[live_session.Keep]:
+    """Keeps spoken answers on this computer, as those of the typed chat are."""
+    if store is None:
+        return None
+
+    def keep(question: str, answer: str, began: float) -> Optional[str]:
+        from openjarvis.traces.collector import record_response_trace
+
+        trace = record_response_trace(
+            store,
+            query=question,
+            result=answer,
+            model=live_session.LIVE_MODEL,
+            engine="cloud",
+            agent="tutor" if assistant.tutor else assistant.id,
+            started_at=began,
+            ended_at=time.time(),
+        )
+        return trace.trace_id if trace else None
+
+    return keep
+
+
 @router.websocket("/live")
 async def live_voice(websocket: WebSocket) -> None:
     state = websocket.app.state
@@ -179,6 +204,7 @@ async def live_voice(websocket: WebSocket) -> None:
             assistant=assistant,
             languages=assistant.languages,
             detail=_detail(start.get("detail")),
+            keep=_keeper(getattr(state, "trace_store", None), assistant),
         )
     except Exception as exc:
         google_common.log_failure(logger, "Could not start a voice session", exc)

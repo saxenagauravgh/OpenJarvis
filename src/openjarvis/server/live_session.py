@@ -188,6 +188,8 @@ _RECAP_HEADER = (
 )
 
 Connect = Callable[[Any], Any]
+#: Stores a question, its answer and when it began; returns the id to rate it by.
+Keep = Callable[[str, str, float], Optional[str]]
 
 
 @dataclass(frozen=True)
@@ -461,12 +463,16 @@ class LiveBridge:
         detail: str = DETAIL_FULL,
         shelf: str = tutor_knowledge.TUTOR_SHELF,
         assistant: Optional[assistants.Assistant] = None,
+        keep: Optional[Keep] = None,
     ) -> None:
         self._client = client
         #: Who is speaking; ``None`` for the tutor.
         self._assistant = assistant
         #: The turn in which something was last put on the board.
         self._board_turn = 0
+        self._keep = keep
+        #: Exchanges being kept, so that a running task is not lost.
+        self._keeping: set[asyncio.Task] = set()
         #: Whose documents it may read.
         self._shelf = shelf
         self._detail = detail if detail in DETAILS else DETAIL_FULL
@@ -514,6 +520,12 @@ class LiveBridge:
         self._unanswered: dict[str, int] = {}
         self._heard: list[str] = []
         self._said: list[str] = []
+        self._shown: list[str] = []
+        self._interrupted = False
+        #: Said over an answer: the start of the question for the next one.
+        self._said_over: list[str] = []
+        self._asked_before: list[str] = []
+        self._began = 0.0
 
         # Per connection.
         self._go_away: Optional[asyncio.Event] = None
@@ -575,7 +587,7 @@ class LiveBridge:
                 await self._finish(writer)
         finally:
             try:
-                await self._cancel([*workers, writer])
+                await self._cancel([*workers, writer, *self._keeping])
             finally:
                 self.closed.set()
 
@@ -918,6 +930,7 @@ class LiveBridge:
                 self._transcript("assistant", said.text)
             if content.interrupted:
                 self._purge_audio()
+                self._interrupted = True
                 self._emit({"type": "interrupted", "turnId": self._turn_id})
 
         cancelled = message.tool_call_cancellation
@@ -949,7 +962,10 @@ class LiveBridge:
     def _transcript(self, role: str, delta: str) -> None:
         self._turn_active = True
         self._last_activity = time.monotonic()
+        self._began = self._began or time.time()
         (self._heard if role == "user" else self._said).append(delta)
+        if role == "user" and self._interrupted:
+            self._said_over.append(delta)
         self._emit(
             {
                 "type": "transcript",
@@ -975,7 +991,35 @@ class LiveBridge:
                 }
             )
 
+    def _keep_exchange(self) -> None:
+        """Keep a finished answer, so that the user can say whether it helped."""
+        question = "".join([*self._asked_before, *self._heard])
+        question = question.replace(ATTACH_NOTICE, "").strip()
+        said = "".join(self._said).strip()
+        answer = "\n\n".join(filter(None, [said, *self._shown]))
+        if not (self._keep and question and answer) or self._interrupted:
+            return
+        if safety.crisis_notice(question):
+            return  # what someone says in distress is not kept
+
+        async def keep(turn_id: int, began: float) -> None:
+            try:
+                kept = await asyncio.to_thread(self._keep, question, answer, began)
+            except Exception:  # noqa: BLE001 - bookkeeping never disturbs Talk
+                logger.debug("Could not keep a spoken answer", exc_info=True)
+                return
+            if kept:
+                self._emit({"type": "kept", "turnId": turn_id, "traceId": kept})
+
+        task = asyncio.create_task(keep(self._turn_id, self._began or time.time()))
+        self._keeping.add(task)
+        task.add_done_callback(self._keeping.discard)
+
     def _end_turn(self) -> None:
+        self._keep_exchange()
+        self._shown.clear()
+        self._asked_before, self._said_over = self._said_over, []
+        self._interrupted, self._began = False, 0.0
         for role, pieces in (("user", self._heard), ("assistant", self._said)):
             text = "".join(pieces).strip()
             if text:
@@ -1138,12 +1182,15 @@ class LiveBridge:
             return {"error": "Nothing was shown: markdown is required."}
         self._board_turn = self._turn_id
         shortened = len(markdown) > MAX_BOARD_CHARS
+        markdown = markdown[:MAX_BOARD_CHARS]
+        title = str(args.get("title") or "").strip()[:MAX_BOARD_TITLE_CHARS]
+        self._shown.append(f"### {title}\n\n{markdown}" if title else markdown)
         self._emit(
             {
                 "type": "board",
                 "turnId": self._turn_id,
-                "title": str(args.get("title") or "").strip()[:MAX_BOARD_TITLE_CHARS],
-                "markdown": markdown[:MAX_BOARD_CHARS],
+                "title": title,
+                "markdown": markdown,
             }
         )
         if shortened:

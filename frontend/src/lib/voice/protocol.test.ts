@@ -22,6 +22,7 @@ describe('parseServerMessage', () => {
     { type: 'searching', turnId: 't1', query: 'moon gravity' },
     { type: 'sources', turnId: 't1', items: [{ title: 'NASA', url: 'https://nasa.gov/moon' }] },
     { type: 'turn_complete', turnId: 't1' },
+    { type: 'kept', turnId: 't1', traceId: 'abc' },
     { type: 'error', code: 'busy', message: 'Busy.', retryable: true },
   ])('reads $type', (message) => {
     expect(read(message)).toEqual(message);

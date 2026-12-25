@@ -897,6 +897,80 @@ def test_speaking_again_closes_a_turn_still_awaiting_its_follow_up(client, gemin
         assert event(ws)["turnId"] == 2
 
 
+# -- keeping answers, so that they can be rated -----------------------------
+
+
+@pytest.fixture
+def traces(app, tmp_path):
+    from openjarvis.traces.store import TraceStore
+
+    app.state.trace_store = TraceStore(tmp_path / "traces.db")
+    return app.state.trace_store
+
+
+def until_turn_complete(ws) -> None:
+    while event(ws)["type"] != "turn_complete":
+        pass
+
+
+def test_a_spoken_answer_is_kept_so_that_it_can_be_rated(client, gemini, traces):
+    with client.websocket_connect(URL) as ws:
+        ready(ws)
+        session = gemini.sessions[0]
+        session.push(heard("What is "), heard("force?"))
+        session.push(tool("show_on_board", {"title": "Law", "markdown": "$F = ma$"}))
+        session.push(done(), said("A push."), done())
+        until_turn_complete(ws)
+        kept = event(ws)
+        assert kept["type"] == "kept" and kept["turnId"] == 1
+        trace = traces.get(kept["traceId"])
+        assert (trace.agent, trace.query) == ("tutor", "What is force?")
+        assert trace.result == "A push.\n\n### Law\n\n$F = ma$"
+        # The usual way to rate an answer works for it.
+        assert traces.update_feedback(kept["traceId"], 0.0)
+        assert len(traces.list_traces(agent="tutor", feedback=0.0)) == 1
+
+
+def test_an_answer_that_was_talked_over_is_not_kept(client, gemini, traces):
+    with client.websocket_connect(URL) as ws:
+        ready(ws)
+        session = gemini.sessions[0]
+        session.push(heard("What is force?"), said("A pu"))
+        session.push(server(interrupted=True), heard("No, what is work?"), done())
+        until_turn_complete(ws)
+        # The new question began in the turn before its answer.
+        session.push(said("Force times distance."), done())
+        until_turn_complete(ws)
+        assert event(ws)["turnId"] == 2
+        (trace,) = traces.list_traces()
+        assert trace.query == "No, what is work?"
+        assert trace.result == "Force times distance."
+
+
+def test_what_is_said_in_distress_is_not_kept(client, gemini, traces):
+    with client.websocket_connect(URL) as ws:
+        ready(ws)
+        session = gemini.sessions[0]
+        session.push(heard("I want to kill myself"), said("Please call."), done())
+        until_turn_complete(ws)
+        session.push(heard("What is force?"), said("A push."), done())
+        until_turn_complete(ws)
+        assert event(ws)["turnId"] == 2
+        assert [t.query for t in traces.list_traces()] == ["What is force?"]
+
+
+def test_talk_goes_on_when_an_answer_cannot_be_kept(client, app, gemini, traces):
+    traces.close()
+    with client.websocket_connect(URL) as ws:
+        ready(ws)
+        session = gemini.sessions[0]
+        for turn in (1, 2):
+            session.push(heard("What is force?"), said("A push."), done())
+            until_turn_complete(ws)
+        session.push(said("Still here."))
+        assert event(ws)["delta"] == "Still here."
+
+
 # -- web search -------------------------------------------------------------
 
 

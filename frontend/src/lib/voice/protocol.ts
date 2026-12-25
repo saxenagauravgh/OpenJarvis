@@ -29,6 +29,8 @@ export type ServerMessage =
   | { type: 'study'; turnId: string; items: StudySource[] }
   | { type: 'interrupted'; turnId: string }
   | { type: 'turn_complete'; turnId: string }
+  /** The answer was kept, so that it can be rated. */
+  | { type: 'kept'; turnId: string; traceId: string }
   | { type: 'error'; code: string; message: string; retryable: boolean };
 
 const STATES: readonly string[] = ['connecting', 'ready', 'reconnecting', 'closed'];
@@ -69,6 +71,10 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
   if (turnId === null) return null;
   if (data.type === 'interrupted' || data.type === 'turn_complete') {
     return { type: data.type, turnId };
+  }
+  if (data.type === 'kept') {
+    const traceId = text(data.traceId);
+    return traceId ? { type: 'kept', turnId, traceId } : null;
   }
   if (data.type === 'transcript') {
     const delta = text(data.delta);

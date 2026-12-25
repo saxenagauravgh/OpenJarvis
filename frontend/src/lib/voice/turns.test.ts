@@ -56,6 +56,14 @@ describe('reduceTurns', () => {
     ]);
   });
 
+  it('lets a kept answer be rated', () => {
+    const kept: TurnEvent = { type: 'kept', turnId: '1', traceId: 't9' };
+    const chat = run([heard('1', 'Why?'), said('1', 'Because.'), done('1'), heard('2', 'And?'), kept]);
+    expect(chat.map((m) => m.traceId)).toEqual([undefined, 't9', undefined]);
+    // One for a turn that is not here changes nothing.
+    expect(run([kept])).toEqual([]);
+  });
+
   it('writes the board under the spoken text, with its title as a heading', () => {
     const board: TurnEvent = { type: 'board', turnId: '1', title: "Newton's law", markdown: '$$F = ma$$' };
     const chat = run([said('1', 'Look.'), board, board, said('1', ' See?')]);

@@ -21,7 +21,8 @@ export type TurnEvent =
           | 'sources'
           | 'study'
           | 'interrupted'
-          | 'turn_complete';
+          | 'turn_complete'
+          | 'kept';
       }
     >
   /** The user typed a message during the session. */
@@ -109,6 +110,12 @@ export function reduceTurns(
       }
     }
     return { state: initialTurns(), changes };
+  }
+
+  if (event.type === 'kept') {
+    const id = state.turns[event.turnId]?.assistantId;
+    if (id) changes.push({ type: 'patch', id, patch: { traceId: event.traceId } });
+    return { state, changes };
   }
 
   let next = state.next;

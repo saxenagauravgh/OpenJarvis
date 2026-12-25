@@ -11,7 +11,6 @@ export function canRate(message: ChatMessage): boolean {
   return (
     message.role === 'assistant' &&
     !!message.traceId &&
-    !message.live &&
     !message.error &&
     !message.stopped &&
     !!message.content
