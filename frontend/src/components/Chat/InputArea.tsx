@@ -267,7 +267,7 @@ export function InputArea() {
       const files = takeUploaded();
       const images = files.filter((file) => file.kind === 'image').length;
       if (images && !modelSeesImages(selectedModel)) {
-        toast.warning(`${selectedModel} may not be able to read images. Try gemini-2.5-flash.`);
+        toast.warning('The offline tutor may not be able to read images. Choose Fast or Stronger in Settings.');
       }
       const content =
         typed ||

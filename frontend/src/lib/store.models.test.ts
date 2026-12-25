@@ -72,13 +72,13 @@ describe('selected model persistence', () => {
     return (await import('./store')).useAppStore;
   };
 
-  it('defaults to gemini-2.5-flash when nothing was chosen', async () => {
+  it('defaults to the current Gemini model when nothing was chosen', async () => {
     const store = await relaunch();
-    expect(store.getState().selectedModel).toBe('gemini-2.5-flash');
+    expect(store.getState().selectedModel).toBe('gemini-3.5-flash-lite');
 
     store.getState().setModels([model('qwen2.5:3b')]);
 
-    expect(store.getState().selectedModel).toBe('gemini-2.5-flash');
+    expect(store.getState().selectedModel).toBe('gemini-3.5-flash-lite');
     expect(localStorage.getItem(SAVED_MODEL_KEY)).toBeNull();
   });
 
@@ -116,10 +116,15 @@ describe('selected model persistence', () => {
     localStorage.setItem('openjarvis-settings', JSON.stringify({ defaultModel: 'llama3.2:3b' }));
     expect((await relaunch()).getState().selectedModel).toBe('llama3.2:3b');
 
-    localStorage.setItem(SAVED_MODEL_KEY, 'gemini-2.5-flash');
+    localStorage.setItem(SAVED_MODEL_KEY, 'gemini-3.5-flash-lite');
     const store = await relaunch();
     store.getState().setModels([model('llama3.2:3b')]);
 
-    expect(store.getState().selectedModel).toBe('gemini-2.5-flash');
+    expect(store.getState().selectedModel).toBe('gemini-3.5-flash-lite');
+  });
+
+  it('moves a saved choice off the model Google retired', async () => {
+    localStorage.setItem(SAVED_MODEL_KEY, 'gemini-2.5-flash');
+    expect((await relaunch()).getState().selectedModel).toBe('gemini-3.5-flash-lite');
   });
 });

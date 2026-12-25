@@ -12,9 +12,13 @@ import { LogsPage } from './pages/LogsPage';
 import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
 import { Toaster } from './components/ui/sonner';
-import { useAppStore } from './lib/store';
+import { toast } from 'sonner';
+import { startChatBackups } from './lib/chat-backup';
+import { setStorageFullListener, useAppStore } from './lib/store';
 import { fetchModels, fetchServerInfo, fetchSavings, isTauri } from './lib/api';
 import { AgeGate } from './components/AgeGate';
+import { GeminiKeyDialog } from './components/GeminiKeyDialog';
+import { hasGeminiKey } from './lib/gemini-key';
 import { setSpeechSpeed } from './lib/tts';
 import { track, hashId } from './lib/analytics';
 
@@ -40,6 +44,20 @@ export default function App() {
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
   const adultConfirmed = useAppStore((s) => s.adultConfirmed);
   const confirmAdult = useAppStore((s) => s.confirmAdult);
+  const developerMode = settings.developerMode;
+  const keyDialogOpen = useAppStore((s) => s.keyDialogOpen);
+  const setKeyDialogOpen = useAppStore((s) => s.setKeyDialogOpen);
+
+  // Ask for the key once per launch if none is saved, instead of quietly
+  // answering with the weak offline model.
+  useEffect(() => {
+    if (!setupDone || !adultConfirmed) return;
+    let cancelled = false;
+    void hasGeminiKey().then((found) => {
+      if (!cancelled && !found) setKeyDialogOpen(true);
+    });
+    return () => { cancelled = true; };
+  }, [setupDone, adultConfirmed, setKeyDialogOpen]);
 
   // Apply theme class to <html>
   useEffect(() => {
@@ -60,6 +78,17 @@ export default function App() {
   useEffect(() => {
     setSpeechSpeed(settings.voiceSpeed);
   }, [settings.voiceSpeed]);
+
+  // A copy of the chats is kept outside the browser storage.
+  useEffect(() => {
+    if (!setupDone) return;
+    setStorageFullListener(() =>
+      toast.error('Jarvis has run out of room for chats. Delete some old ones to save new ones.', {
+        duration: Infinity,
+      }),
+    );
+    return startChatBackups();
+  }, [setupDone]);
 
   // Sync overlay conversations into the main app
   const importOverlay = useAppStore((s) => s.importOverlayConversation);
@@ -147,18 +176,18 @@ export default function App() {
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if (developerMode && (e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
         setCommandPaletteOpen(!commandPaletteOpen);
       }
-      if ((e.metaKey || e.ctrlKey) && e.key === 'i') {
+      if (developerMode && (e.metaKey || e.ctrlKey) && e.key === 'i') {
         e.preventDefault();
         toggleSystemPanel();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [commandPaletteOpen, setCommandPaletteOpen, toggleSystemPanel]);
+  }, [commandPaletteOpen, developerMode, setCommandPaletteOpen, toggleSystemPanel]);
 
 
   // Nothing else is shown until the user confirms they are an adult.
@@ -186,6 +215,7 @@ export default function App() {
       </Routes>
       <Toaster position="bottom-right" />
       {commandPaletteOpen && <CommandPalette />}
+      {keyDialogOpen && <GeminiKeyDialog />}
     </>
   );
 }

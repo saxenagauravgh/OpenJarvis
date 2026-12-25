@@ -4,15 +4,16 @@ import {
   getSetupStatus,
   fetchModels,
   resetInferenceSource,
+  startBackend,
   type SetupStatus,
 } from '../lib/api';
 import { useAppStore } from '../lib/store';
 import { InferenceRecoveryButton, InferenceSourceSetup } from './InferenceSourceSetup';
 
 const STEPS = [
-  { key: 'ollama_ready', label: 'Inference Engine', icon: Cpu, detail: 'Starting Ollama...' },
-  { key: 'model_ready', label: 'AI Model', icon: Database, detail: 'Loading model...' },
-  { key: 'server_ready', label: 'API Server', icon: Server, detail: 'Starting server...' },
+  { key: 'ollama_ready', label: 'Offline tutor', icon: Cpu, detail: 'Getting ready...' },
+  { key: 'model_ready', label: 'Lessons', icon: Database, detail: 'Loading...' },
+  { key: 'server_ready', label: 'Jarvis', icon: Server, detail: 'Starting. This can take a minute...' },
 ] as const;
 
 type StepKey = (typeof STEPS)[number]['key'];
@@ -82,6 +83,7 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
   const [recovering, setRecovering] = useState(false);
   const [recoveryError, setRecoveryError] = useState('');
   const handedOffRef = useRef(false);
+  const developer = useAppStore((s) => s.settings.developerMode);
   const poll = useCallback(async () => {
     const s = await getSetupStatus();
     if (s) setStatus(s);
@@ -113,6 +115,20 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
       handedOffRef.current = false;
       setSetupInitiated(false);
       setStatus(null);
+      await poll();
+    } catch (error) {
+      setRecoveryError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setRecovering(false);
+    }
+  }, [poll]);
+
+  const tryAgain = useCallback(async () => {
+    setRecovering(true);
+    setRecoveryError('');
+    try {
+      await startBackend();
+      handedOffRef.current = false;
       await poll();
     } catch (error) {
       setRecoveryError(error instanceof Error ? error.message : String(error));
@@ -188,9 +204,11 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
               icon={step.icon}
               label={step.label}
               done={status?.[step.key] ?? false}
-              active={activeStep === step.key}
+              active={activeStep === step.key && !status?.error}
               detail={
-                activeStep === step.key && status?.detail
+                activeStep === step.key &&
+                status?.detail &&
+                (developer || status.source === 'custom' || /download/i.test(status.detail))
                   ? status.detail
                   : step.detail
               }
@@ -209,8 +227,27 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
             }}
           >
             <XCircle size={16} className="shrink-0 mt-0.5" />
-            <span style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}>{status.error}</span>
+            <div className="min-w-0" style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
+              Jarvis could not start. Your chats are safe. Press Try again. If it keeps
+              happening, restart this computer.
+              <details className="text-xs mt-2">
+                <summary className="cursor-pointer">Details</summary>
+                {status.error}
+              </details>
+            </div>
           </div>
+        )}
+
+        {status?.error && (
+          <button
+            type="button"
+            onClick={() => void tryAgain()}
+            disabled={recovering}
+            className="w-full mt-4 py-2.5 px-4 rounded-xl text-sm font-medium cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+            style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)' }}
+          >
+            {recovering ? 'Trying again...' : 'Try again'}
+          </button>
         )}
 
         {recoveryError && (
@@ -223,10 +260,15 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
           </div>
         )}
 
-        {statusChecked && status && !status.requires_source && status.phase !== 'ready' && (
+        {statusChecked &&
+          status &&
+          !status.requires_source &&
+          status.phase !== 'ready' &&
+          (developer || status.source === 'custom' || status.error) && (
           <InferenceRecoveryButton
             recovering={recovering}
             onChange={() => void changeInferenceSource()}
+            label={developer || status.source === 'custom' ? undefined : 'Set up again from the start'}
           />
         )}
 

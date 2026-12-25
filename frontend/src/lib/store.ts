@@ -18,7 +18,7 @@ import type {
 } from '../types';
 import type { ManagedAgent } from './api';
 import { onLocalServerLocked } from './api';
-import { DEFAULT_MODEL, isCloudModel, isEmbedOnlyModel } from './model-capabilities';
+import { currentModel, DEFAULT_MODEL, isCloudModel, isEmbedOnlyModel } from './model-capabilities';
 import { loadAdultConfirmation, saveAdultConfirmation } from './age-gate';
 import { serializeToolCallArguments } from './tool-call';
 
@@ -52,7 +52,18 @@ function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
+// Holds the chats when the browser storage is full, so that nothing typed is
+// lost while the app stays open.
+let unsaved: ConversationStore | null = null;
+
+/** Called once when chats can no longer be saved. */
+let onStorageFull: (() => void) | null = null;
+export const setStorageFullListener = (listener: (() => void) | null): void => {
+  onStorageFull = listener;
+};
+
 function loadConversations(): ConversationStore {
+  if (unsaved) return unsaved;
   try {
     const raw = localStorage.getItem(CONVERSATIONS_KEY);
     if (!raw) return { version: 1, conversations: {}, activeId: null };
@@ -88,7 +99,14 @@ function loadConversations(): ConversationStore {
 }
 
 function saveConversations(store: ConversationStore): void {
-  localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(store));
+  try {
+    localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(store));
+    unsaved = null;
+  } catch {
+    const first = unsaved === null;
+    unsaved = store;
+    if (first) onStorageFull?.();
+  }
 }
 
 export type ThemeMode = 'light' | 'dark' | 'system' | 'hud';
@@ -154,7 +172,8 @@ function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return defaults;
-    return { ...defaults, ...JSON.parse(raw) };
+    const settings: Settings = { ...defaults, ...JSON.parse(raw) };
+    return { ...settings, defaultModel: currentModel(settings.defaultModel) };
   } catch {
     return defaults;
   }
@@ -164,13 +183,20 @@ function saveSettings(settings: Settings): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
-const titleFrom = (content: string) =>
-  content.slice(0, 50) + (content.length > 50 ? '...' : '');
+const titleFrom = (content: string) => {
+  // Sent for the student when they attach something without typing.
+  const unnamed = /^Please help me with the (?:attached files?|question in this image)\.$/;
+  if (unnamed.test(content)) {
+    const when = new Date().toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+    return `${content.includes('image') ? 'Photo question' : 'File question'}, ${when}`;
+  }
+  return content.slice(0, 50) + (content.length > 50 ? '...' : '');
+};
 
 /** The model the user last chose, or '' if they never chose one. */
 function loadSavedModel(): string {
   try {
-    return localStorage.getItem(SELECTED_MODEL_KEY) || '';
+    return currentModel(localStorage.getItem(SELECTED_MODEL_KEY) || '');
   } catch {
     return '';
   }
@@ -214,6 +240,8 @@ interface AppState {
 
   // Command palette
   commandPaletteOpen: boolean;
+  /** The "Connect Jarvis to Gemini" window. */
+  keyDialogOpen: boolean;
 
   // Sidebar
   sidebarOpen: boolean;
@@ -242,6 +270,8 @@ interface AppState {
   createConversation: (model?: string) => string;
   selectConversation: (id: string) => void;
   deleteConversation: (id: string) => void;
+  /** Put chats back; one that still exists is left as it is. Returns how many. */
+  restoreConversations: (chats: Conversation[]) => number;
   loadMessages: (conversationId: string | null) => void;
   /** Append a message, or insert it before the message with id `beforeId`. */
   addMessage: (conversationId: string, message: ChatMessage, beforeId?: string) => void;
@@ -291,6 +321,7 @@ interface AppState {
 
   // Actions: UI
   setCommandPaletteOpen: (open: boolean) => void;
+  setKeyDialogOpen: (open: boolean) => void;
   toggleSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
   toggleSystemPanel: () => void;
@@ -405,6 +436,7 @@ export const useAppStore = create<AppState>((set, get) => {
     settings: loadSettings(),
 
     commandPaletteOpen: false,
+    keyDialogOpen: false,
     sidebarOpen: true,
     systemPanelOpen: true,
 
@@ -541,6 +573,17 @@ export const useAppStore = create<AppState>((set, get) => {
         activeId: store.activeId,
         messages: activeConv ? activeConv.messages : [],
       });
+    },
+
+    restoreConversations: (chats: Conversation[]) => {
+      const store = loadConversations();
+      const missing = chats.filter((chat) => chat?.id && !store.conversations[chat.id]);
+      for (const chat of missing) store.conversations[chat.id] = chat;
+      if (missing.length) {
+        saveConversations(store);
+        get().loadConversations();
+      }
+      return missing.length;
     },
 
     loadMessages: (conversationId: string | null) => {
@@ -711,6 +754,7 @@ export const useAppStore = create<AppState>((set, get) => {
     // ── UI ──────────────────────────────────────────────────────────
 
     setCommandPaletteOpen: (open: boolean) => set({ commandPaletteOpen: open }),
+    setKeyDialogOpen: (open: boolean) => set({ keyDialogOpen: open }),
     toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
     setSidebarOpen: (open: boolean) => set({ sidebarOpen: open }),
     toggleSystemPanel: () => set((s) => ({ systemPanelOpen: !s.systemPanelOpen })),

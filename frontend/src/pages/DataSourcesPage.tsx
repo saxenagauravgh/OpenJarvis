@@ -318,8 +318,9 @@ function GenericConnectPanel({
 
 const ACCEPTED_EXTENSIONS = '.txt,.md,.pdf,.docx,.csv,.png,.jpg,.jpeg,.webp';
 
-function UploadForm({ onDone }: { onDone?: () => void }) {
-  const [tab, setTab] = useState<'paste' | 'upload'>('paste');
+/** *simple*: for students, files first and in plain words. */
+export function UploadForm({ onDone, simple = false }: { onDone?: () => void; simple?: boolean }) {
+  const [tab, setTab] = useState<'paste' | 'upload'>(simple ? 'upload' : 'paste');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [files, setFiles] = useState<File[]>([]);
@@ -346,7 +347,11 @@ function UploadForm({ onDone }: { onDone?: () => void }) {
         throw new Error(err.detail || `Upload failed: ${res.status}`);
       }
       const data = await res.json();
-      setResult(`Added ${data.chunks_added} chunk${data.chunks_added !== 1 ? 's' : ''} to knowledge base`);
+      setResult(
+        simple
+          ? 'Added. You can ask the tutor about it now.'
+          : `Added ${data.chunks_added} chunk${data.chunks_added !== 1 ? 's' : ''} to knowledge base`,
+      );
       setTitle('');
       setContent('');
       onDone?.();
@@ -381,7 +386,12 @@ function UploadForm({ onDone }: { onDone?: () => void }) {
         throw new Error(err.detail || `Upload failed: ${res.status}`);
       }
       const data = await res.json();
-      setResult(`Added ${data.chunks_added} chunk${data.chunks_added !== 1 ? 's' : ''} from ${files.length} file${files.length !== 1 ? 's' : ''}`);
+      const count = `${files.length} file${files.length !== 1 ? 's' : ''}`;
+      setResult(
+        simple
+          ? `Added ${count}. You can ask the tutor about ${files.length !== 1 ? 'them' : 'it'} now.`
+          : `Added ${data.chunks_added} chunk${data.chunks_added !== 1 ? 's' : ''} from ${count}`,
+      );
       setWarning(typeof data.warning === 'string' ? data.warning : '');
       setFiles([]);
       setTitle('');
@@ -455,7 +465,7 @@ function UploadForm({ onDone }: { onDone?: () => void }) {
               borderRadius: 6, fontSize: 12, cursor: 'pointer',
             }}
           >
-            {busy ? 'Adding...' : 'Add to Knowledge Base'}
+            {busy ? 'Adding...' : simple ? 'Add to Study Material' : 'Add to Knowledge Base'}
           </button>
         </>
       )}
@@ -490,7 +500,7 @@ function UploadForm({ onDone }: { onDone?: () => void }) {
               borderRadius: 6, fontSize: 12, cursor: 'pointer',
             }}
           >
-            {busy ? 'Uploading...' : 'Upload & Index'}
+            {busy ? (simple ? 'Reading your files...' : 'Uploading...') : simple ? 'Add to Study Material' : 'Upload & Index'}
           </button>
         </>
       )}
@@ -2309,7 +2319,37 @@ function MemorySection() {
 // Main page
 // ---------------------------------------------------------------------------
 
+function StudyMaterialPage() {
+  return (
+    <div className="flex-1 overflow-y-auto px-6 py-10">
+      <div className="max-w-xl mx-auto">
+        <header className="mb-6">
+          <h1 className="text-lg font-semibold" style={{ color: 'var(--color-text)' }}>
+            Study Material
+          </h1>
+          <p className="text-sm mt-2" style={{ color: 'var(--color-text-secondary)' }}>
+            Add your notes, books and question papers. The tutor reads them when you ask about
+            them. They are kept on this Mac; the parts that match your question are sent to Google
+            with it.
+          </p>
+        </header>
+        <div
+          className="rounded-xl p-5"
+          style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}
+        >
+          <UploadForm simple />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function DataSourcesPage() {
+  const developerMode = useAppStore((s) => s.settings.developerMode);
+  return developerMode ? <AllDataSourcesPage /> : <StudyMaterialPage />;
+}
+
+function AllDataSourcesPage() {
   const [agents, setAgents] = useState<ManagedAgent[]>([]);
   const [activeTab, setActiveTab] = useState<'sources' | 'messaging' | 'memory'>('sources');
   const [creatingAgent, setCreatingAgent] = useState(false);

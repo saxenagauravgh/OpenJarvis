@@ -1,6 +1,8 @@
 import { Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router';
+import { toast } from 'sonner';
 import { useAppStore } from '../../lib/store';
+import type { Conversation } from '../../types';
 
 interface Props {
   searchQuery: string;
@@ -18,6 +20,16 @@ function formatRelativeTime(timestamp: number): string {
   return new Date(timestamp).toLocaleDateString();
 }
 
+/** Whether every word of *query* is in the chat's title or messages. */
+export function matchesSearch(
+  chat: Pick<Conversation, 'title' | 'messages'>,
+  query: string,
+): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = [chat.title, ...chat.messages.map((m) => m.content)].join('\n').toLowerCase();
+  return words.every((word) => text.includes(word));
+}
+
 export function ConversationList({ searchQuery }: Props) {
   const navigate = useNavigate();
   const conversations = useAppStore((s) => s.conversations);
@@ -27,11 +39,10 @@ export function ConversationList({ searchQuery }: Props) {
   );
   const selectConversation = useAppStore((s) => s.selectConversation);
   const deleteConversation = useAppStore((s) => s.deleteConversation);
+  const restoreConversations = useAppStore((s) => s.restoreConversations);
 
   const filtered = searchQuery
-    ? conversations.filter((c) =>
-        c.title.toLowerCase().includes(searchQuery.toLowerCase()),
-      )
+    ? conversations.filter((c) => matchesSearch(c, searchQuery))
     : conversations;
 
   if (filtered.length === 0) {
@@ -85,6 +96,10 @@ export function ConversationList({ searchQuery }: Props) {
               onClick={(e) => {
                 e.stopPropagation();
                 deleteConversation(conv.id);
+                toast('Chat deleted', {
+                  duration: 10000,
+                  action: { label: 'Undo', onClick: () => restoreConversations([conv]) },
+                });
               }}
               disabled={isStreaming}
               className="p-1.5 mr-1 rounded opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer disabled:cursor-not-allowed disabled:opacity-30"

@@ -143,9 +143,11 @@ function BackButton({ onClick, label = 'Back', disabled = false }: { onClick: ()
 export function InferenceRecoveryButton({
   recovering,
   onChange,
+  label = 'Change inference source',
 }: {
   recovering: boolean;
   onChange: () => void;
+  label?: string;
 }) {
   return (
     <button
@@ -159,7 +161,7 @@ export function InferenceRecoveryButton({
         background: 'var(--color-surface)',
       }}
     >
-      {recovering ? 'Stopping setup...' : 'Change inference source'}
+      {recovering ? 'Stopping setup...' : label}
     </button>
   );
 }

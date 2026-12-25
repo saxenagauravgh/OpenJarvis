@@ -87,6 +87,11 @@ router = APIRouter(prefix="/v1/tutor", tags=["tutor"])
 TUTOR_TEMPERATURE = 0.3
 TUTOR_MAX_OUTPUT_TOKENS = 8192
 LOCAL_FALLBACK_MODEL = "qwen2.5:3b"
+# The same names as TUTOR_MODELS in frontend/src/lib/model-capabilities.ts.
+_MODEL_NAMES = {
+    "gemini-3.5-flash-lite": "Gemini (Fast)",
+    "gemini-3.8-flash": "Gemini (Stronger)",
+}
 # Longest wait for the next piece of a Gemini reply (thinking included).
 GEMINI_IDLE_TIMEOUT_SECONDS = 120.0
 KEY_CHECK_TIMEOUT_SECONDS = 20.0
@@ -279,6 +284,13 @@ def _without_images(messages: list[Message]) -> list[Message]:
             message = replace(message, content=content, images=None)
         result.append(message)
     return result
+
+
+def _plain_name(candidate: _Candidate) -> str:
+    """The name the app shows in Settings, or the model ID if it has none."""
+    if candidate.model == LOCAL_FALLBACK_MODEL:
+        return "the offline tutor"
+    return _MODEL_NAMES.get(candidate.model, candidate.model)
 
 
 def _candidates(model: str, engine: Any) -> tuple[list[_Candidate], bool]:
@@ -592,14 +604,14 @@ async def _tutor_events(
         if (switch_reason is not None or blind) and not urgent:
             if candidate.provider == "gemini":
                 code = "fallback_model"
-                notice = f"{switch_reason} Trying {candidate.model} instead."
+                notice = f"{switch_reason} Trying {_plain_name(candidate)} instead."
             else:
                 # The app puts a "Fix key" button on this one.
                 needs_key = primary_error and primary_error.code in _KEY_ERRORS
                 code = "fallback_key" if needs_key else "fallback_local"
                 notice = (
-                    f"Answering with the offline model {candidate.model} on this "
-                    "computer. It is less accurate, so check the working carefully."
+                    f"Answering with {_plain_name(candidate)} on this computer. It "
+                    "is less accurate, so check the working carefully."
                 )
                 if switch_reason is not None:
                     notice = f"{switch_reason} {notice}"
@@ -767,7 +779,7 @@ async def _tutor_events(
             if primary_error is None:
                 primary_error = info
             switch_reason = (
-                f"{candidate.model} could not answer because "
+                f"{_plain_name(candidate)} could not answer because "
                 f"{info.reason or _REASONS[info.code]}."
             )
             index = next_index
