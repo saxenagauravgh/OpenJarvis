@@ -6,7 +6,6 @@ Writes are atomic and guarded by a file lock so concurrent runs agree.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 import os
@@ -52,15 +51,12 @@ class Ledger:
 
     @contextmanager
     def _locked(self) -> Iterator[None]:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Works on Windows too, where the standard ``fcntl`` module is missing.
+        from openjarvis.memory.store import _cross_process_lock
+
         lock_path = self.path.with_name(self.path.name + ".lock")
-        with self._tlock:
-            with open(lock_path, "a+") as fh:
-                fcntl.flock(fh, fcntl.LOCK_EX)
-                try:
-                    yield
-                finally:
-                    fcntl.flock(fh, fcntl.LOCK_UN)
+        with self._tlock, _cross_process_lock(lock_path):
+            yield
 
     def _load(self) -> Dict[str, Any]:
         try:

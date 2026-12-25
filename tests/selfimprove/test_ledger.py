@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import threading
 from datetime import datetime, timezone
 
@@ -118,3 +120,12 @@ def test_thresholds_defaults_and_override(tmp_path, monkeypatch):
     assert t["topic_drop_max_pct"] == 20 and "bad" not in t
     (tmp_path / "thresholds.json").write_text("nope")
     assert gd.thresholds()["format_pct_min"] == 100
+
+
+def test_ledger_loads_without_fcntl():
+    """Every command imports the ledger, and Windows has no ``fcntl``."""
+    code = (
+        "import sys; sys.modules['fcntl'] = None\nimport openjarvis.selfimprove.ledger"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-800:]

@@ -4718,6 +4718,7 @@ desktop = [
     { name = "python-multipart" },
     { name = "sounddevice" },
     { name = "soundfile" },
+    { name = "sympy" },
     { name = "uvicorn" },
 ]
 dev = [
@@ -4834,6 +4835,7 @@ server = [
     { name = "fastapi" },
     { name = "pydantic" },
     { name = "python-multipart" },
+    { name = "sympy" },
     { name = "uvicorn" },
 ]
 speech = [
@@ -4971,6 +4973,8 @@ requires-dist = [
     { name = "soundfile", marker = "extra == 'desktop'", specifier = ">=0.12" },
     { name = "soundfile", marker = "extra == 'speech'", specifier = ">=0.12" },
     { name = "soundfile", marker = "extra == 'voice'", specifier = ">=0.12" },
+    { name = "sympy", marker = "extra == 'desktop'", specifier = ">=1.13" },
+    { name = "sympy", marker = "extra == 'server'", specifier = ">=1.13" },
     { name = "tavily-python", marker = "extra == 'tools-search'", specifier = ">=0.3" },
     { name = "textual", marker = "extra == 'dashboard'", specifier = ">=0.80" },
     { name = "tomlkit", specifier = ">=0.12" },
