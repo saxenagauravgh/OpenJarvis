@@ -8,7 +8,6 @@ the model as untrusted reference material.
 from __future__ import annotations
 
 import asyncio
-import io
 import logging
 import re
 from html.parser import HTMLParser
@@ -18,6 +17,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 
 from openjarvis.security.ssrf import check_ssrf
+from openjarvis.server import pdf_text
 
 logger = logging.getLogger("openjarvis.server.tutor")
 
@@ -89,11 +89,7 @@ def extract(body: bytes, content_type: str, encoding: str) -> tuple[str, str]:
     """``(title, text)`` of a downloaded page; empty text if unreadable."""
     kind = content_type.split(";")[0].strip().lower()
     if kind == "application/pdf" or body.startswith(b"%PDF-"):
-        import pdfplumber
-
-        with pdfplumber.open(io.BytesIO(body)) as pdf:
-            pages = [page.extract_text() or "" for page in pdf.pages[:_PDF_PAGES]]
-        return "", _tidy("\n".join(pages))
+        return "", _tidy("\n".join(pdf_text.read_pages(body)[:_PDF_PAGES]))
     if kind and not (kind.startswith("text/") or kind == "application/xhtml+xml"):
         return "", ""
     try:

@@ -296,10 +296,10 @@ def test_voice_settings_tool_is_for_the_tutor_only(client):
     assert "change_app_setting" in names
 
 
-def test_the_preamble_allows_attached_files_but_not_study_material():
+def test_the_preamble_allows_attached_files_but_not_others_study_material():
     text = assistants.SAFETY_PREAMBLE
     assert "files the user attaches in this conversation" in text
-    assert "uploaded Study Material" in text
+    assert "Study Material of other assistants" in text
     assert "cannot see the user's files" not in text
 
 
@@ -384,7 +384,7 @@ def test_model_calls_run_at_most_two_at_a_time(monkeypatch):
     async def go():
         await asyncio.gather(
             *(
-                assistant_maker._generate("m", "s", "u", max_tokens=10, timeout=5)
+                assistant_maker.generate("m", "s", "u", max_tokens=10, timeout=5)
                 for _ in range(6)
             )
         )

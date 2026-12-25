@@ -119,6 +119,11 @@ read_study_material straight away, then answer from what it returns.
 - Use only English, Hindi or Hinglish, following the learner.
 - If you could not hear or understand something, ask; do not guess."""
 
+_FILES_RULE = (
+    "When the user mentions their files or notes, or asks about something they "
+    "may cover, call read_study_material first, then answer from what it returns."
+)
+
 ALL_LANGUAGES = ("en", "hi", "hinglish")
 _LANGUAGE_NAMES = {"en": "English", "hi": "Hindi", "hinglish": "Hinglish"}
 
@@ -225,11 +230,13 @@ def _core_method() -> str:
     return ""
 
 
-def _study_material(request: str) -> tutor_knowledge.StudyMaterial:
-    """The uploaded files and what in them matches *request*; empty if none."""
+def _study_material(
+    request: str, shelf: str = tutor_knowledge.TUTOR_SHELF
+) -> tutor_knowledge.StudyMaterial:
+    """The files on *shelf* and what in them matches *request*; empty if none."""
     try:
         database = core_config.DEFAULT_CONFIG_DIR / "knowledge.db"
-        return tutor_knowledge.read_study_material([request], database)
+        return tutor_knowledge.read_study_material([request], database, shelf)
     except Exception:  # noqa: BLE001 — the tutor still works without uploads
         logger.warning("Could not read the uploaded documents", exc_info=True)
         return tutor_knowledge.StudyMaterial()
@@ -242,10 +249,12 @@ def system_instruction(
     tutor: bool = True,
     languages: Sequence[str] = ALL_LANGUAGES,
     detail: str = DETAIL_FULL,
+    files: str = "",
 ) -> str:
     """Persona, danger rule, teaching method, files, recap and the voice rules.
 
-    The teaching method and uploaded files are for the tutor only.
+    The teaching method is for the tutor only. *files* lists the documents that
+    this assistant can read.
     """
     earlier = recap(history, tutor)
     parts = [
@@ -253,7 +262,9 @@ def system_instruction(
         safety.CRISIS_RULE,
         _core_method() if tutor else "",
         tutor_knowledge.PRESENTATION_GUIDE,
-        _study_material("").text if tutor else "",
+        files,
+        # The tutor's own voice rules say this already.
+        "" if tutor else _FILES_RULE,
         f"{_RECAP_HEADER}\n{earlier}" if earlier else "",
         voice_rules(tutor, languages, detail),
     ]
@@ -296,11 +307,12 @@ def live_config(
                 **tutor_settings.declaration(), behavior=types.Behavior.NON_BLOCKING
             )
         )
-        declarations.append(
-            types.FunctionDeclaration(
-                **tutor_knowledge.study_tool(), behavior=types.Behavior.NON_BLOCKING
-            )
+    # For every assistant: it also returns files attached during Talk.
+    declarations.append(
+        types.FunctionDeclaration(
+            **tutor_knowledge.study_tool(), behavior=types.Behavior.NON_BLOCKING
         )
+    )
     if web_search:
         declarations.append(
             types.FunctionDeclaration(
@@ -421,8 +433,11 @@ class LiveBridge:
         tutor: bool = True,
         languages: Sequence[str] = ALL_LANGUAGES,
         detail: str = DETAIL_FULL,
+        shelf: str = tutor_knowledge.TUTOR_SHELF,
     ) -> None:
         self._client = client
+        #: Whose documents it may read.
+        self._shelf = shelf
         self._detail = detail if detail in DETAILS else DETAIL_FULL
         self._tutor = tutor
         self._languages = tuple(languages)
@@ -693,12 +708,14 @@ class LiveBridge:
         while True:
             resuming = self._handle is not None
             if not resuming:
+                files = (await asyncio.to_thread(_study_material, "", self._shelf)).text
                 self._instruction = system_instruction(
                     self._persona,
                     self._history,
                     tutor=self._tutor,
                     languages=self._languages,
                     detail=self._detail,
+                    files=files,
                 )
             context = None
             try:
@@ -942,7 +959,7 @@ class LiveBridge:
         args = call.args or {}
         searching = call.name == tutor_search.TOOL_NAME and self._web_search
         # Both look something up and speak about it afterwards.
-        studying = call.name == tutor_knowledge.STUDY_TOOL_NAME and self._tutor
+        studying = call.name == tutor_knowledge.STUDY_TOOL_NAME
         if searching or studying:
             self._start_search(session, call, args)
             return
@@ -999,7 +1016,7 @@ class LiveBridge:
                 except Exception as exc:  # noqa: BLE001 — answer without it
                     logger.warning("Voice web search failed: %s", type(exc).__name__)
             if call.name == tutor_knowledge.STUDY_TOOL_NAME:
-                material = await asyncio.to_thread(_study_material, query)
+                material = await asyncio.to_thread(_study_material, query, self._shelf)
                 if material.sources:
                     self._emit(
                         {

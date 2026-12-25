@@ -1,24 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FileText } from 'lucide-react';
+import { FileText, Globe } from 'lucide-react';
+import { useResearch } from '../lib/research';
 import {
+  bySubject,
   deleteStudyMaterial,
   describeDocument,
   listStudyMaterial,
   readStudyMaterial,
   replaceStudyMaterial,
+  setStudySubject,
+  SUBJECTS,
+  undoWebNote,
   type StudyDocument,
   type StudyText,
 } from '../lib/study-material';
+import { BUTTON, MUTED, PLAIN, problemText, SOFT, TEXT } from './Study/styles';
 
-export type RowState = 'deleting' | 'replacing' | undefined;
-
-const MUTED = { color: 'var(--color-text-tertiary)' };
-const BUTTON = 'rounded-lg px-2.5 py-1 text-xs cursor-pointer disabled:opacity-50';
-const PLAIN = {
-  border: '1px solid var(--color-border)',
-  color: 'var(--color-text-secondary)',
-  background: 'transparent',
-};
+export type RowState = 'deleting' | 'replacing' | 'undoing' | undefined;
 
 export function StudyDocumentRow({
   document,
@@ -31,6 +29,9 @@ export function StudyDocumentRow({
   onAskDelete,
   onDelete,
   onKeep,
+  onSubject,
+  onUpdate,
+  onUndo,
 }: {
   document: StudyDocument;
   confirming?: boolean;
@@ -43,12 +44,19 @@ export function StudyDocumentRow({
   onAskDelete: () => void;
   onDelete: () => void;
   onKeep: () => void;
+  /** Left out for assistants without subjects. */
+  onSubject?: (subject: string) => void;
+  /** Research a web note again. */
+  onUpdate: () => void;
+  /** Put the version before back. */
+  onUndo: () => void;
 }) {
-  const noPages = document.type === 'pdf' && document.pages === null;
+  const Icon = document.origin === 'note' ? Globe : FileText;
+  const noPages = document.origin === 'upload' && document.type === 'pdf' && document.pages === null;
   return (
     <li className="py-3" style={{ borderTop: '1px solid var(--color-border)' }}>
       <div className="flex items-start gap-2.5">
-        <FileText size={16} className="mt-0.5 shrink-0" style={MUTED} aria-hidden />
+        <Icon size={16} className="mt-0.5 shrink-0" style={MUTED} aria-hidden />
         <div className="min-w-0 flex-1">
           <div
             className="text-sm"
@@ -62,11 +70,28 @@ export function StudyDocumentRow({
             {noPages && '. Press Replace and choose the file again to get page numbers'}
           </div>
         </div>
+        {onSubject && (
+          <select
+            value={document.subject}
+            onChange={(event) => onSubject(event.target.value)}
+            aria-label={`Subject of ${document.title}`}
+            className="shrink-0 rounded-lg px-1.5 py-1 text-xs cursor-pointer"
+            style={PLAIN}
+          >
+            {SUBJECTS.map((subject) => (
+              <option key={subject.id} value={subject.id}>
+                {subject.name}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
       {confirming ? (
         <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 pl-6 text-xs">
           <span style={{ color: 'var(--color-text-secondary)' }}>
-            Remove this from Study Material? Your own copy of the file is not touched.
+            {document.origin === 'note'
+              ? 'Remove this note and its earlier versions? This cannot be undone.'
+              : 'Remove this from Study Material? Your own copy of the file is not touched.'}
           </span>
           <button
             className={BUTTON}
@@ -85,14 +110,31 @@ export function StudyDocumentRow({
           <button className={BUTTON} style={PLAIN} onClick={onRead} aria-expanded={!!text}>
             {text ? 'Hide text' : 'See what Jarvis read'}
           </button>
-          <button
-            className={BUTTON}
-            style={PLAIN}
-            disabled={state === 'replacing'}
-            onClick={onReplace}
-          >
-            {state === 'replacing' ? 'Reading the new file...' : 'Replace'}
-          </button>
+          {document.origin === 'upload' && (
+            <button
+              className={BUTTON}
+              style={PLAIN}
+              disabled={state === 'replacing'}
+              onClick={onReplace}
+            >
+              {state === 'replacing' ? 'Reading the new file...' : 'Replace'}
+            </button>
+          )}
+          {document.origin === 'note' && (
+            <button className={BUTTON} style={PLAIN} onClick={onUpdate}>
+              Look for newer facts
+            </button>
+          )}
+          {document.origin === 'note' && document.versions > 1 && (
+            <button
+              className={BUTTON}
+              style={PLAIN}
+              disabled={state === 'undoing'}
+              onClick={onUndo}
+            >
+              Undo last change
+            </button>
+          )}
           <button className={BUTTON} style={PLAIN} onClick={onAskDelete}>
             Delete
           </button>
@@ -127,7 +169,16 @@ export function StudyDocumentRow({
 }
 
 /** Everything in Study Material. *version* changes when something was added. */
-export function StudyDocuments({ version }: { version: number }) {
+export function StudyDocuments({
+  version,
+  assistant = '',
+  subjects = true,
+}: {
+  version: number;
+  assistant?: string;
+  /** Show Physics, Chemistry and Maths apart. */
+  subjects?: boolean;
+}) {
   const [documents, setDocuments] = useState<StudyDocument[] | null>(null);
   const [open, setOpen] = useState<{ id: string; text: StudyText } | null>(null);
   const [confirming, setConfirming] = useState('');
@@ -144,13 +195,13 @@ export function StudyDocuments({ version }: { version: number }) {
     try {
       await step();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : 'That did not work.');
+      setError(problemText(problem));
     } finally {
       setBusy(null);
     }
   }, []);
 
-  const refresh = useCallback(async () => setDocuments(await listStudyMaterial()), []);
+  const refresh = useCallback(async () => setDocuments(await listStudyMaterial(assistant)), [assistant]);
 
   useEffect(() => {
     void attempt(refresh);
@@ -187,16 +238,60 @@ export function StudyDocuments({ version }: { version: number }) {
     if (!document || !file) return;
     setBusy({ id: document.id, state: 'replacing' });
     void attempt(async () => {
-      const notice = await replaceStudyMaterial(document, file);
+      const notice = await replaceStudyMaterial(document, file, assistant);
       setOpen(null);
       await refresh();
       setWarning(notice);
     });
   };
 
+  const undo = (document: StudyDocument) => {
+    setBusy({ id: document.id, state: 'undoing' });
+    return attempt(async () => {
+      await undoWebNote(document.note);
+      setOpen(null);
+      await refresh();
+    });
+  };
+
+  const update = (document: StudyDocument) => {
+    void useResearch.getState().update(document.note);
+    window.document.getElementById('research')?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const row = (document: StudyDocument) => (
+    <StudyDocumentRow
+      key={document.id}
+      document={document}
+      confirming={confirming === document.id}
+      state={busy?.id === document.id ? busy.state : undefined}
+      text={open?.id === document.id ? open.text : undefined}
+      onRead={() => void read(document.id)}
+      onMore={() => void more(document.id)}
+      onReplace={() => {
+        replacing.current = document;
+        chooser.current?.click();
+      }}
+      onAskDelete={() => setConfirming(document.id)}
+      onDelete={() => void remove(document.id)}
+      onKeep={() => setConfirming('')}
+      onSubject={
+        subjects
+          ? (subject) =>
+              void attempt(async () => {
+                await setStudySubject(document.id, subject);
+                await refresh();
+              })
+          : undefined
+      }
+      onUpdate={() => update(document)}
+      onUndo={() => void undo(document)}
+    />
+  );
+
   return (
     <section className="mt-6" aria-label="Your files">
-      <h2 className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+      <h2 className="text-sm font-semibold" style={TEXT}>
         What Jarvis has read
       </h2>
       {error && (
@@ -211,7 +306,7 @@ export function StudyDocuments({ version }: { version: number }) {
       )}
       {documents?.length === 0 && (
         <p className="mt-2 text-sm" style={MUTED}>
-          Nothing yet. Add a book or your notes above.
+          Nothing yet. Add a file, a folder or a web note above.
         </p>
       )}
       <input
@@ -224,26 +319,18 @@ export function StudyDocuments({ version }: { version: number }) {
           event.target.value = '';
         }}
       />
-      <ul className="mt-3">
-        {documents?.map((document) => (
-          <StudyDocumentRow
-            key={document.id}
-            document={document}
-            confirming={confirming === document.id}
-            state={busy?.id === document.id ? busy.state : undefined}
-            text={open?.id === document.id ? open.text : undefined}
-            onRead={() => void read(document.id)}
-            onMore={() => void more(document.id)}
-            onReplace={() => {
-              replacing.current = document;
-              chooser.current?.click();
-            }}
-            onAskDelete={() => setConfirming(document.id)}
-            onDelete={() => void remove(document.id)}
-            onKeep={() => setConfirming('')}
-          />
-        ))}
-      </ul>
+      {subjects ? (
+        bySubject(documents ?? []).map((subject) => (
+          <div key={subject.id} className="mt-4">
+            <h3 className="mb-2 text-xs font-medium" style={SOFT}>
+              {subject.name}
+            </h3>
+            <ul>{subject.documents.map(row)}</ul>
+          </div>
+        ))
+      ) : (
+        <ul className="mt-3">{documents?.map(row)}</ul>
+      )}
     </section>
   );
 }

@@ -106,7 +106,8 @@ def gemini(home, monkeypatch):
     monkeypatch.setattr(
         tutor_routes,
         "read_study_material",
-        lambda q, db: StudyMaterial(MATERIAL_MARK),
+        # Only the tutor's shelf has anything on it.
+        lambda q, db, shelf: StudyMaterial(MATERIAL_MARK if shelf == "upload" else ""),
     )
     return fake
 
@@ -593,7 +594,8 @@ def test_voice_with_a_new_assistant_has_no_tutor_tools_or_wording(client):
     assert frames[-1] == live_session.state_event("ready")
     config = live.configs[0]
     names = [d.name for d in config.tools[0].function_declarations]
-    assert "read_study_material" not in names and "web_search" not in names
+    # It reads files attached during Talk, and those on this assistant's shelf.
+    assert "read_study_material" in names and "web_search" not in names
     text = config.system_instruction
     assert SOUL in text and assistants.SAFETY_PREAMBLE in text
     assert text.index(SOUL) < text.index(assistants.SAFETY_PREAMBLE)
@@ -623,7 +625,7 @@ def test_voice_unknown_assistant_is_a_clean_error(client):
     assert not live.configs
 
 
-def test_preamble_says_the_assistant_cannot_read_files():
-    assert "files the user attaches" in assistants.SAFETY_PREAMBLE
-    assert "uploaded Study Material" in assistants.SAFETY_PREAMBLE
+def test_preamble_says_which_files_the_assistant_can_read():
+    assert "files the user attaches" in assistants.SAFETY_PREAMBLE.replace("\n", " ")
+    assert "Study Material of other assistants" in assistants.SAFETY_PREAMBLE
     assert "Never pretend to have read it" in assistants.SAFETY_PREAMBLE

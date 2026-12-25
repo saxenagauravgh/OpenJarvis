@@ -5,7 +5,7 @@ import { InputArea } from './InputArea';
 import { StreamingDots } from './StreamingDots';
 import { selectActiveAssistant, useAppStore } from '../../lib/store';
 import { AssistantSwitcher } from '../Assistants/AssistantSwitcher';
-import { assistantName, capabilities } from '../../lib/assistants';
+import { assistantName } from '../../lib/assistants';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
 import { isSpeakableReply } from '../../lib/chat/history';
@@ -38,7 +38,6 @@ export function ChatArea() {
   const toggleSystemPanel = useAppStore((s) => s.toggleSystemPanel);
   const activeAssistant = useAppStore(selectActiveAssistant);
   const switchNotes = useAppStore((s) => (s.activeId ? s.assistantSwitchNotes[s.activeId] : undefined));
-  const caps = capabilities(activeAssistant);
   const isTutor = !activeAssistant || activeAssistant.builtin;
   const navigate = useNavigate();
   const listRef = useRef<HTMLDivElement>(null);
@@ -340,7 +339,6 @@ export function ChatArea() {
 
             {/* Quick action hints */}
             <div className="flex flex-wrap justify-center gap-3">
-              {caps.studyMaterial && (
               <button
                 onClick={() => navigate('/data-sources')}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs cursor-pointer transition-colors"
@@ -355,7 +353,6 @@ export function ChatArea() {
                 <Database size={14} style={{ color: 'var(--color-accent)' }} />
                 {developerMode ? 'Connect Data Sources' : 'Add study material'}
               </button>
-              )}
               {isTutor && (
               <button
                 onClick={() => navigate('/practice')}

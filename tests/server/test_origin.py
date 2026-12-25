@@ -71,7 +71,7 @@ def client(tmp_path, monkeypatch):
             return super().store(chunk, **kwargs)
 
     monkeypatch.setattr(
-        upload_router, "_get_store", lambda: Store(tmp_path / "knowledge.db")
+        upload_router, "open_store", lambda: Store(tmp_path / "knowledge.db")
     )
     cfg = JarvisConfig()
     cfg.analytics.enabled = False

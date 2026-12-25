@@ -88,14 +88,14 @@ def clean_query(query: Any) -> str:
     return cut.rsplit(" ", 1)[0] if " " in cut else cut[:MAX_QUERY_CHARS]
 
 
-def _line(value: Any, limit: int) -> str:
+def one_line(value: Any, limit: int) -> str:
     """Single-line text that cannot imitate the delimiters."""
     text = " ".join(str(value or "").split())
     text = re.sub(r"<{3,}|>{3,}", "", text)
     return text[:limit]
 
 
-def _web_url(value: Any) -> str:
+def web_url(value: Any) -> str:
     """*value* if it is a plain http or https address, otherwise ""."""
     url = str(value or "").strip()
     if len(url) > MAX_URL_CHARS or re.search(r"[\s<>\"\x00-\x1f\x7f]", url):
@@ -108,7 +108,7 @@ def _web_url(value: Any) -> str:
     return url if parts.scheme in ("http", "https") and host else ""
 
 
-def _run(query: str) -> list[dict[str, Any]]:
+def _run(query: str, limit: int = MAX_RESULTS) -> list[dict[str, Any]]:
     """The blocking requests: DuckDuckGo first, then the fallback engine."""
     from ddgs import DDGS
     from ddgs.engines import ENGINES
@@ -124,7 +124,7 @@ def _run(query: str) -> list[dict[str, Any]]:
         try:
             found = list(
                 DDGS(timeout=_REQUEST_TIMEOUT_SECONDS).text(
-                    query, backend=engine, max_results=MAX_RESULTS
+                    query, backend=engine, max_results=limit
                 )
             )
         except Exception as exc:
@@ -138,8 +138,8 @@ def _run(query: str) -> list[dict[str, Any]]:
     return []
 
 
-async def search(query: str) -> list[dict[str, str]]:
-    """Up to ``MAX_RESULTS`` of ``{"title", "url", "snippet"}``.
+async def search(query: str, limit: int = MAX_RESULTS) -> list[dict[str, str]]:
+    """Up to *limit* of ``{"title", "url", "snippet"}``.
 
     Raises :class:`SearchError` when the search fails or takes too long.
     """
@@ -149,7 +149,7 @@ async def search(query: str) -> list[dict[str, str]]:
     loop = asyncio.get_running_loop()
     try:
         raw = await asyncio.wait_for(
-            loop.run_in_executor(_EXECUTOR, _run, query), SEARCH_TIMEOUT_SECONDS
+            loop.run_in_executor(_EXECUTOR, _run, query, limit), SEARCH_TIMEOUT_SECONDS
         )
     except Exception as exc:
         # The message may repeat the query, so only the kind of failure is logged.
@@ -160,18 +160,18 @@ async def search(query: str) -> list[dict[str, str]]:
     for item in raw:
         if not isinstance(item, Mapping):
             continue
-        url = _web_url(item.get("href"))
+        url = web_url(item.get("href"))
         if not url or url in seen:
             continue
         seen.add(url)
         results.append(
             {
-                "title": _line(item.get("title"), MAX_TITLE_CHARS) or "Untitled",
+                "title": one_line(item.get("title"), MAX_TITLE_CHARS) or "Untitled",
                 "url": url,
-                "snippet": _line(item.get("body"), MAX_SNIPPET_CHARS),
+                "snippet": one_line(item.get("body"), MAX_SNIPPET_CHARS),
             }
         )
-        if len(results) == MAX_RESULTS:
+        if len(results) == limit:
             break
     return results
 
@@ -203,7 +203,9 @@ __all__ = [
     "SearchError",
     "clean_query",
     "declaration",
+    "one_line",
     "reference_block",
     "search",
     "sources",
+    "web_url",
 ]

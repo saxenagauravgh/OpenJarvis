@@ -941,7 +941,8 @@ def test_voice_search_can_be_turned_off(client, gemini, searches):
 def test_voice_reads_study_material_and_speaks_about_it(
     client, gemini, monkeypatch, preamble
 ):
-    def study(request):
+    def study(request, shelf):
+        assert shelf == "upload"
         text = f"## Files in Study Material\n- notes.pdf ({request})"
         shown = ({"title": "notes.pdf", "pages": [3]},) if request else ()
         return StudyMaterial(text, shown)
@@ -971,7 +972,7 @@ def test_voice_reads_study_material_and_speaks_about_it(
 
 def test_voice_says_so_when_nothing_is_uploaded(client, gemini, monkeypatch):
     monkeypatch.setattr(
-        live_session, "_study_material", lambda request: StudyMaterial()
+        live_session, "_study_material", lambda request, shelf: StudyMaterial()
     )
     with client.websocket_connect(URL) as ws:
         ready(ws)

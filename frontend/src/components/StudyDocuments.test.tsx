@@ -1,29 +1,40 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 
-vi.mock('../lib/api', () => ({ apiFetch: vi.fn() }));
+vi.mock('../lib/api', () => ({ apiFetch: vi.fn(), isTauri: () => false }));
 vi.mock('../lib/store', () => ({ useAppStore: vi.fn() }));
 import { StudySourceList } from './Chat/WebProgress';
+import type { StudyDocument } from '../lib/study-material';
 import { StudyDocumentRow } from './StudyDocuments';
+import { DraftWarning, NoteView } from './Study/ResearchTopic';
+import { FolderSummary, isReading } from './Study/StudyFolder';
 
 const nothing = () => {};
+const book: StudyDocument = {
+  id: '1',
+  title: 'HC Verma.pdf',
+  type: 'pdf',
+  passages: 9,
+  pages: 212,
+  added: '2026-12-25T10:00:00Z',
+  subject: 'physics',
+  origin: 'upload',
+  path: '',
+  note: '',
+  versions: 0,
+};
 const row = (props: Partial<Parameters<typeof StudyDocumentRow>[0]> = {}) =>
   renderToStaticMarkup(
     <StudyDocumentRow
-      document={{
-        id: '1',
-        title: 'HC Verma.pdf',
-        type: 'pdf',
-        passages: 9,
-        pages: 212,
-        added: '2026-12-25T10:00:00Z',
-      }}
+      document={book}
       onRead={nothing}
       onMore={nothing}
       onReplace={nothing}
       onAskDelete={nothing}
       onDelete={nothing}
       onKeep={nothing}
+      onUpdate={nothing}
+      onUndo={nothing}
       {...props}
     />,
   );
@@ -60,4 +71,58 @@ it('names the book and pages under an answer', () => {
   );
   expect(html).toContain('HC Verma, pp. 212-213');
   expect(renderToStaticMarkup(<StudySourceList sources={[]} />)).toBe('');
+});
+
+it('offers what fits where a document is from', () => {
+  const folder = row({ document: { ...book, origin: 'folder', pages: null } });
+  expect(folder).not.toContain('Replace');
+  const note = { ...book, origin: 'note' as const, note: 'n', versions: 1 };
+  expect(row({ document: note })).toContain('Look for newer facts');
+  expect(row({ document: note })).not.toContain('Undo');
+  expect(row({ document: { ...note, versions: 2 } })).toContain('Undo last change');
+  expect(row({ document: note, confirming: true })).toContain('cannot be undone');
+});
+
+it('lets the learner correct the subject, where there are subjects', () => {
+  expect(row()).not.toContain('<select');
+  expect(row({ onSubject: nothing })).toContain('<option value="physics" selected="">Physics');
+});
+
+const folder = { path: '/Users/me/JEE', files: 1, checked: '2026-12-25T10:00:00Z' };
+
+it('says how the folder is going', () => {
+  expect(isReading({ path: '' })).toBe(false);
+  expect(isReading({ ...folder, checked: '' })).toBe(true);
+  expect(isReading({ ...folder, checked: '', problem: 'gone' })).toBe(false);
+  const reading = renderToStaticMarkup(<FolderSummary folder={{ ...folder, checking: true }} />);
+  expect(reading).toContain('Reading the folder. 1 file so far');
+  const done = renderToStaticMarkup(
+    <FolderSummary
+      folder={{
+        ...folder,
+        leftOut: 7,
+        limit: 500,
+        unread: [{ name: 'scan.png', why: 'It is a scan.' }],
+      }}
+    />,
+  );
+  for (const text of ['1 file, checked', '7 were left out', '1 file could not', 'It is a scan.']) {
+    expect(done).toContain(text);
+  }
+});
+
+it('shows a draft with its sources, and numbers to check', () => {
+  const draft = {
+    topic: 'zog',
+    title: 'The zog effect',
+    text: 'It needs $3$ K [1].',
+    sources: [{ title: 'NCERT', url: 'https://ncert.nic.in/x' }],
+    unconfirmed: ['999'],
+  };
+  const html = renderToStaticMarkup(<NoteView note={draft} heading="New draft" />);
+  for (const text of ['The zog effect', 'New draft', 'katex', 'NCERT']) {
+    expect(html).toContain(text);
+  }
+  expect(renderToStaticMarkup(<DraftWarning draft={draft} />)).toContain('999');
+  expect(renderToStaticMarkup(<DraftWarning draft={{ ...draft, unconfirmed: [] }} />)).toBe('');
 });

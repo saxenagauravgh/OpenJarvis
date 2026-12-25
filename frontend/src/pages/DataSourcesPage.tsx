@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { motion } from 'motion/react';
-import { StudyDocuments } from '../components/StudyDocuments';
+import { UploadForm } from '../components/UploadForm';
+import { StudyMaterialPage } from './StudyMaterialPage';
 import { useAppStore } from '../lib/store';
 import {
   fetchManagedAgents,
@@ -16,7 +17,7 @@ import {
   indexMemoryPath,
 } from '../lib/api';
 import type { ChannelBinding, ManagedAgent, MemoryStats, MemorySearchResult } from '../lib/api';
-import { getBase, isTauri, authHeaders, isLocalAuthFailure, LOCAL_LOCKED_MESSAGE } from '../lib/api';
+import { isTauri } from '../lib/api';
 import {
   Database, MessageSquare, Loader2, Brain, Search, FolderOpen, FileText,
   Mail, Hash, MessageCircle, CalendarDays, Contact, StickyNote, BookText,
@@ -316,214 +317,6 @@ function GenericConnectPanel({
 // ---------------------------------------------------------------------------
 // Upload / Paste form
 // ---------------------------------------------------------------------------
-
-const ACCEPTED_EXTENSIONS = '.txt,.md,.pdf,.docx,.csv,.png,.jpg,.jpeg,.webp';
-
-/** *simple*: for students, files first and in plain words. */
-export function UploadForm({ onDone, simple = false }: { onDone?: () => void; simple?: boolean }) {
-  const [tab, setTab] = useState<'paste' | 'upload'>(simple ? 'upload' : 'paste');
-  const [title, setTitle] = useState('');
-  const [content, setContent] = useState('');
-  const [files, setFiles] = useState<File[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState('');
-  const [error, setError] = useState('');
-  const [warning, setWarning] = useState('');
-
-  const handlePaste = async () => {
-    if (!content.trim()) return;
-    setBusy(true);
-    setError('');
-    setResult('');
-    setWarning('');
-    try {
-      const res = await fetch(`${getBase()}/v1/connectors/upload/ingest`, {
-        method: 'POST',
-        headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ title: title.trim(), content }),
-      });
-      if (!res.ok) {
-        if (isLocalAuthFailure(res.status)) throw new Error(LOCAL_LOCKED_MESSAGE);
-        const err = await res.json().catch(() => ({ detail: res.statusText }));
-        throw new Error(err.detail || `Upload failed: ${res.status}`);
-      }
-      const data = await res.json();
-      setResult(
-        simple
-          ? 'Added. You can ask the tutor about it now.'
-          : `Added ${data.chunks_added} chunk${data.chunks_added !== 1 ? 's' : ''} to knowledge base`,
-      );
-      setTitle('');
-      setContent('');
-      onDone?.();
-    } catch (err: any) {
-      setError(err.message || 'Upload failed');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleUpload = async () => {
-    if (files.length === 0) return;
-    setBusy(true);
-    setError('');
-    setResult('');
-    setWarning('');
-    try {
-      const formData = new FormData();
-      for (const f of files) formData.append('files', f);
-      if (title.trim()) formData.append('title', title.trim());
-      // Scans are only sent to Google to be read for a confirmed adult.
-      formData.append('adultConfirmed', String(useAppStore.getState().adultConfirmed));
-
-      const res = await fetch(`${getBase()}/v1/connectors/upload/ingest/files`, {
-        method: 'POST',
-        headers: authHeaders(),
-        body: formData,
-      });
-      if (!res.ok) {
-        if (isLocalAuthFailure(res.status)) throw new Error(LOCAL_LOCKED_MESSAGE);
-        const err = await res.json().catch(() => ({ detail: res.statusText }));
-        throw new Error(err.detail || `Upload failed: ${res.status}`);
-      }
-      const data = await res.json();
-      const count = `${files.length} file${files.length !== 1 ? 's' : ''}`;
-      setResult(
-        simple
-          ? `Added ${count}. You can ask the tutor about ${files.length !== 1 ? 'them' : 'it'} now.`
-          : `Added ${data.chunks_added} chunk${data.chunks_added !== 1 ? 's' : ''} from ${count}`,
-      );
-      setWarning(typeof data.warning === 'string' ? data.warning : '');
-      setFiles([]);
-      setTitle('');
-      onDone?.();
-    } catch (err: any) {
-      setError(err.message || 'Upload failed');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const tabStyle = (active: boolean): React.CSSProperties => ({
-    flex: 1, padding: '6px 0', textAlign: 'center',
-    fontSize: 12, fontWeight: 600, cursor: 'pointer',
-    background: active ? 'var(--color-accent-purple)' : 'transparent',
-    color: active ? 'white' : 'var(--color-text-secondary)',
-    border: 'none', borderRadius: 4,
-  });
-
-  const inputStyle: React.CSSProperties = {
-    width: '100%', padding: '7px 10px',
-    background: 'var(--color-bg)',
-    border: '1px solid var(--color-border)',
-    borderRadius: 4, color: 'var(--color-text)',
-    fontSize: 12, marginBottom: 6,
-    boxSizing: 'border-box' as const,
-  };
-
-  return (
-    <div>
-      {/* Tab bar */}
-      <div style={{ display: 'flex', gap: 4, marginBottom: 10,
-        background: 'var(--color-bg)', borderRadius: 6, padding: 2 }}>
-        <button style={tabStyle(tab === 'paste')} onClick={() => setTab('paste')}>
-          Paste Text
-        </button>
-        <button style={tabStyle(tab === 'upload')} onClick={() => setTab('upload')}>
-          Upload Files
-        </button>
-      </div>
-
-      {/* Title input (shared) */}
-      <input
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        placeholder="Title (optional)"
-        style={inputStyle}
-      />
-
-      {tab === 'paste' && (
-        <>
-          <textarea
-            value={content}
-            onChange={(e) => setContent(e.target.value)}
-            placeholder="Paste your text here..."
-            rows={6}
-            style={{
-              ...inputStyle,
-              resize: 'vertical',
-              fontFamily: 'inherit',
-              minHeight: 100,
-            }}
-          />
-          <button
-            onClick={handlePaste}
-            disabled={busy || !content.trim()}
-            style={{
-              width: '100%', padding: 8,
-              background: busy || !content.trim() ? 'var(--color-disabled-bg)' : 'var(--color-accent-purple)',
-              color: 'var(--color-on-accent)', border: 'none',
-              borderRadius: 6, fontSize: 12, cursor: 'pointer',
-            }}
-          >
-            {busy ? 'Adding...' : simple ? 'Add to Study Material' : 'Add to Knowledge Base'}
-          </button>
-        </>
-      )}
-
-      {tab === 'upload' && (
-        <>
-          <input
-            type="file"
-            multiple
-            accept={ACCEPTED_EXTENSIONS}
-            onChange={(e) => {
-              const selected = Array.from(e.target.files || []);
-              setFiles(selected);
-            }}
-            style={{ ...inputStyle, padding: 6 }}
-          />
-          <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginBottom: 6 }}>
-            Scanned pages and photos may be sent to Google to be read.
-          </div>
-          {files.length > 0 && (
-            <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginBottom: 6 }}>
-              {files.map((f) => f.name).join(', ')}
-            </div>
-          )}
-          <button
-            onClick={handleUpload}
-            disabled={busy || files.length === 0}
-            style={{
-              width: '100%', padding: 8,
-              background: busy || files.length === 0 ? 'var(--color-disabled-bg)' : 'var(--color-accent-purple)',
-              color: 'var(--color-on-accent)', border: 'none',
-              borderRadius: 6, fontSize: 12, cursor: 'pointer',
-            }}
-          >
-            {busy ? (simple ? 'Reading your files...' : 'Uploading...') : simple ? 'Add to Study Material' : 'Upload & Index'}
-          </button>
-        </>
-      )}
-
-      {result && (
-        <div style={{ fontSize: 12, color: 'var(--color-success)', marginTop: 8 }}>
-          {result}
-        </div>
-      )}
-      {warning && (
-        <div role="alert" style={{ fontSize: 12, color: 'var(--color-warning)', marginTop: 8 }}>
-          {warning}
-        </div>
-      )}
-      {error && (
-        <div style={{ fontSize: 12, color: 'var(--color-error)', marginTop: 8 }}>
-          {error}
-        </div>
-      )}
-    </div>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Icon map
@@ -2319,33 +2112,6 @@ function MemorySection() {
 // ---------------------------------------------------------------------------
 // Main page
 // ---------------------------------------------------------------------------
-
-function StudyMaterialPage() {
-  const [version, setVersion] = useState(0);
-  return (
-    <div className="flex-1 overflow-y-auto px-6 py-10">
-      <div className="max-w-xl mx-auto">
-        <header className="mb-6">
-          <h1 className="text-lg font-semibold" style={{ color: 'var(--color-text)' }}>
-            Study Material
-          </h1>
-          <p className="text-sm mt-2" style={{ color: 'var(--color-text-secondary)' }}>
-            Add your notes, books and question papers. The tutor looks in them when you ask a
-            question, and tells you the page. They are kept on this Mac; the parts that match your question are sent to Google
-            with it.
-          </p>
-        </header>
-        <div
-          className="rounded-xl p-5"
-          style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}
-        >
-          <UploadForm simple onDone={() => setVersion((n) => n + 1)} />
-        </div>
-        <StudyDocuments version={version} />
-      </div>
-    </div>
-  );
-}
 
 export function DataSourcesPage() {
   const developerMode = useAppStore((s) => s.settings.developerMode);

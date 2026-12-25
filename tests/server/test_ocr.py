@@ -396,7 +396,7 @@ def uploads(monkeypatch, tmp_path):
             return super().store(chunk, **kwargs)
 
     monkeypatch.setattr(
-        upload_router, "_get_store", lambda: Store(tmp_path / "knowledge.db")
+        upload_router, "open_store", lambda: Store(tmp_path / "knowledge.db")
     )
     app = FastAPI()
     app.include_router(upload_router.router)

@@ -131,3 +131,6 @@ set: समुच्चय, samuchchay
 relation: संबंध, सम्बन्ध
 law: नियम, niyam
 newton: न्यूटन
+melting point: गलनांक, galnank, melts, pighalna, pighalta, pighalti, पिघलता, पिघलना
+boiling point: क्वथनांक, kvathnank, boils, ubalna, ubalta, उबलता, उबलना
+freezing point: हिमांक, himank, freezes, jamna, jamta, जमता

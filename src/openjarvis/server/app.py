@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import pathlib
@@ -35,6 +36,7 @@ from openjarvis.server.origin import (
 from openjarvis.server.practice_routes import router as practice_router
 from openjarvis.server.research_router import router as research_router
 from openjarvis.server.routes import router
+from openjarvis.server.study_routes import router as study_router
 from openjarvis.server.tutor_routes import router as tutor_router
 from openjarvis.server.upload_router import router as upload_router
 from openjarvis.server.voice_routes import router as voice_router
@@ -504,6 +506,19 @@ def create_app(
     async def _shutdown_analytics() -> None:
         stop_analytics(app)
 
+    # Study Material follows the folders the learner chose, while the app runs.
+    @app.on_event("startup")
+    async def _follow_study_folders() -> None:
+        from openjarvis.server.study_folder import keep_up_to_date
+
+        app.state.study_folders = asyncio.create_task(keep_up_to_date())
+
+    @app.on_event("shutdown")
+    async def _stop_study_folders() -> None:
+        task = getattr(app.state, "study_folders", None)
+        if task is not None:
+            task.cancel()
+
     # Stop the background memory service cleanly when the server shuts down.
     if memory_service is not None:
 
@@ -520,6 +535,7 @@ def create_app(
     app.include_router(tutor_router)
     app.include_router(chat_backup_router)
     app.include_router(practice_router)
+    app.include_router(study_router)
     app.include_router(assistant_router)
     app.include_router(voice_router)
     app.include_router(dashboard_router)

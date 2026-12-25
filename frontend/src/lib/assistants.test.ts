@@ -66,8 +66,8 @@ describe('assistants client', () => {
 describe('capabilities', () => {
   it('follows the assistant features', async () => {
     const { capabilities, TUTOR_FIXTURE, CUSTOM_FIXTURE } = await import('./assistants');
-    expect(capabilities(TUTOR_FIXTURE)).toEqual({ webPills: true, expertTeam: true, studyMaterial: true });
-    expect(capabilities(CUSTOM_FIXTURE)).toEqual({ webPills: false, expertTeam: false, studyMaterial: false });
+    expect(capabilities(TUTOR_FIXTURE)).toEqual({ webPills: true, expertTeam: true });
+    expect(capabilities(CUSTOM_FIXTURE)).toEqual({ webPills: false, expertTeam: false });
     expect(capabilities(null).webPills).toBe(true);
   });
 });

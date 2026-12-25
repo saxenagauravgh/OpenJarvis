@@ -79,6 +79,7 @@ from openjarvis.server.tutor_knowledge import (
     add_to_system,
     read_study_material,
     select_notes,
+    shelf_of,
 )
 
 logger = logging.getLogger("openjarvis.server.tutor")
@@ -263,23 +264,25 @@ def _with_reference_notes(
 ) -> tuple[list[Message], tuple[dict, ...]]:
     """Append the relevant subject and teaching notes to the system prompt.
 
-    The danger rule and presentation guide are for every assistant. Subject notes
-    and Study Material only for an assistant with those features (the tutor, by
-    default). Also returns which uploaded documents the text came from.
+    The danger rule and presentation guide are for every assistant, the subject
+    notes only for one with that feature (the tutor, by default). Each assistant
+    sees the documents on its own shelf and no others. Also returns which
+    documents the text came from.
     """
     questions = [m.text for m in messages if m.role == Role.USER and m.text]
     parts: list[str] = [safety.CRISIS_RULE, PRESENTATION_GUIDE]
     sources: tuple[dict, ...] = ()
     notes_on = assistant is None or assistant.feature("subject_notes")
-    material_on = assistant is None or assistant.feature("study_material")
+    shelf = shelf_of(assistant.id if assistant else None)
     try:
         if notes_on:
             parts.append(select_notes(questions))
     except Exception:
         logger.warning("Could not add tutor reference notes", exc_info=True)
     try:
-        if questions and material_on:
-            found = read_study_material(questions, DEFAULT_CONFIG_DIR / "knowledge.db")
+        if questions:
+            database = DEFAULT_CONFIG_DIR / "knowledge.db"
+            found = read_study_material(questions, database, shelf)
             parts.append(found.text)
             sources = found.sources
     except Exception:

@@ -24,9 +24,9 @@ FILES = f"{URL}/files"
 def save(db, title, pages, replaces=""):
     """Store a document whose pages hold the texts *pages*."""
     with KnowledgeStore(db) as store:
-        return upload_router._save(
+        return upload_router.save_document(
             store,
-            [upload_router._Part(text, n, n) for n, text in enumerate(pages, 1)],
+            [upload_router.Part(text, n, n) for n, text in enumerate(pages, 1)],
             title=title,
             doc_type="pdf",
             digest="|".join(pages),
@@ -197,7 +197,7 @@ def test_an_old_search_index_is_made_again(tmp_path):
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     db = tmp_path / "knowledge.db"
-    monkeypatch.setattr(upload_router, "_get_store", lambda: KnowledgeStore(db))
+    monkeypatch.setattr(upload_router, "open_store", lambda: KnowledgeStore(db))
     app = FastAPI()
     app.include_router(upload_router.router)
     client = TestClient(app)
@@ -318,3 +318,59 @@ def test_old_hindi_fonts_are_left_for_ocr(monkeypatch):
         monkeypatch.undo()
         assert pdf_text._LEGACY_HINDI.search(name)
     assert not pdf_text._LEGACY_HINDI.search("KohinoorDevanagari-Regular")
+
+
+# -- shelves and subjects ----------------------------------------------------
+
+
+def test_each_assistant_reads_only_its_own_shelf(tmp_path):
+    db = tmp_path / "knowledge.db"
+    with KnowledgeStore(db) as store:
+        for shelf, text in (
+            ("upload", "The zog constant is 4.72 for the tutor."),
+            ("upload:cook", "The zog constant is 9.13 for the cook."),
+        ):
+            upload_router.save_document(
+                store,
+                [upload_router.Part(text)],
+                title="notes.txt",
+                doc_type="txt",
+                digest="same",  # the same content on two shelves is two documents
+                shelf=shelf,
+            )
+    for question in ("What is the zog constant?", "read notes.txt", "my notes"):
+        tutor = tk.read_study_material([question], db).text
+        cook = tk.read_study_material([question], db, "upload:cook").text
+        assert "4.72" in tutor and "9.13" not in tutor
+        assert "9.13" in cook and "4.72" not in cook
+        assert not tk.read_study_material([question], db, "upload:other").text
+
+
+def test_a_subject_is_guessed_and_the_learners_choice_kept(client):
+    def add(name: str, text: str, **form) -> dict:
+        files = {"files": (name, text.encode())}
+        response = client.post(f"{URL}/ingest/files", files=files, data=form)
+        assert response.status_code == 200, response.text
+        return client.get(f"{URL}/files").json()["files"][0]
+
+    book = add("a.txt", "Torque, angular momentum and moment of inertia.")
+    assert book["subject"] == "physics" and book["origin"] == "upload"
+    assert add("b.txt", "Oxidation, reduction and electrolysis.")["subject"] == (
+        "chemistry"
+    )
+    assert add("c.txt", "Shopping list: rice, soap")["subject"] == ""
+    url = f"{URL}/files/{book['id']}"
+    assert client.patch(url, json={"subject": "history"}).status_code == 422
+    assert client.patch(url, json={"subject": "mathematics"}).status_code == 200
+    again = add("a2.txt", "Torque and angular velocity.", replaces=book["id"])
+    assert again["subject"] == "mathematics"
+
+
+@pytest.mark.parametrize(
+    "question", ["summarise hc verma.pdf", "HC Verma.PDF ka saar do", "read hc verma"]
+)
+def test_a_file_can_be_named_with_its_ending(tmp_path, question):
+    db = tmp_path / "knowledge.db"
+    save(db, "HC Verma.pdf", ["Mechanics by the author."])
+    save(db, "newer.pdf", ["Something else."])
+    assert "Mechanics by the author" in ask(db, question).text
