@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import xml.etree.ElementTree as ET
@@ -58,6 +59,8 @@ class TestGateResult:
     canary_leaks: list[str] = field(default_factory=list)
     #: An assertion fails on the real code: a wrong test, or a real bug.
     possible_bug: bool = False
+    #: Where the code itself crashed on an input that a test tried.
+    crash: str = ""
     output_tail: str = ""
 
     def to_dict(self) -> dict:
@@ -207,6 +210,20 @@ def _only_assertions_failed(run: SandboxRun, sbx: Sandbox) -> bool:
     return bool(counts["failures"]) and "AssertionError" in run.output
 
 
+_CRASH = re.compile(r"\bsrc/(openjarvis/[\w/]+\.py):(\d+): (\w+)$", re.M)
+_FAILED = re.compile(r"^FAILED \S+?::(\S+)", re.M)
+
+
+def _crash_in_code(output: str) -> str:
+    """Where a test made OpenJarvis itself crash, in a few words, or nothing."""
+    found = _CRASH.search(output)
+    if not found:
+        return ""
+    where = f"{found[3]} at src/{found[1]} line {found[2]}"
+    test = _FAILED.search(output)
+    return f"{where} in {test[1][:100]}" if test else where
+
+
 def failing_auto_tests(
     repo: Path,
     files: dict[str, str],
@@ -303,6 +320,7 @@ def gate_test_file(
             why = "timed out" if first.timed_out else f"exit code {first.returncode}"
             res.reasons.append(f"the new tests do not pass on the real code ({why})")
             res.possible_bug = _only_assertions_failed(first, sbx)
+            res.crash = _crash_in_code(first.output)
             return res
         second = _pytest(sbx, snap, test_rel, module, False, timeout)
         if not _passed(second, sbx, len(check.test_names)):

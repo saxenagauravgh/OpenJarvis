@@ -88,6 +88,8 @@ class CycleReport:
     now_failing: list[str] = field(default_factory=list)
     #: Tests that disagree with the code even after a second look.
     possible_bugs: list[str] = field(default_factory=list)
+    #: Inputs that made the code itself crash, whatever became of the test.
+    crashes: list[str] = field(default_factory=list)
     #: Rejected too often; left alone until their code changes.
     resting: list[str] = field(default_factory=list)
     stopped_reason: Optional[str] = None
@@ -123,6 +125,9 @@ class CycleReport:
         if self.now_failing:
             lines.append("Earlier tests that fail on today's code (please look):")
             lines += [f"  ! {p}" for p in self.now_failing]
+        if self.crashes:
+            lines.append("The code crashed on something a test tried (may be fine):")
+            lines += [f"  ? {p}" for p in self.crashes]
         if self.possible_bugs:
             lines.append("Perhaps a bug, or a wrong test (please look):")
             lines += [f"  ? {p}" for p in self.possible_bugs]
@@ -241,6 +246,8 @@ class _Cycle:
                 self.commit(target, code)
                 return True
             suspect = f"{tag}.reply.txt" if result.possible_bug else ""
+            if result.crash:
+                self.report.crashes.append(result.crash)
             feedback = "\n".join(result.reasons) + (
                 "\nTest output (data):\n" + result.output_tail[-1200:]
                 if result.output_tail

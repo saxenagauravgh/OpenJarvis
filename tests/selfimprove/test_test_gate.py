@@ -109,13 +109,15 @@ def test_failing_tests_rejected(repo):
     res = run(repo, FAILS)
     assert not res.accepted and res.stage == "tests pass"
     # The test and the code disagree: either of them could be wrong.
-    assert res.possible_bug
+    assert res.possible_bug and not res.crash
 
 
 def test_a_test_that_crashes_is_no_sign_of_a_bug(repo):
     crash = GOOD.replace("assert is_even(4) is True", "assert is_even([]) is True")
     res = run(repo, crash)
     assert res.stage == "tests pass" and not res.possible_bug
+    # But where the code crashed is worth telling.
+    assert res.crash == "TypeError at src/openjarvis/mini.py line 11 in test_even"
 
 
 def test_weak_tests_are_rejected(repo):

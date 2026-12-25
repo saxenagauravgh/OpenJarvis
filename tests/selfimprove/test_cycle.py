@@ -337,3 +337,19 @@ def test_a_key_that_cannot_use_the_model_stops_the_night(
     assert len(calls) == 1 and not rep.ok and rep.spent_usd == 0
     assert "cannot use the model some/model" in rep.error
     assert "secret-id" not in rep.error and "the-key" not in rep.error
+
+
+def test_a_crash_is_reported_even_if_the_next_try_is_accepted(repo, ledger):
+    tries = []
+
+    def gate(repo, **kwargs):
+        tries.append(1)
+        if len(tries) == 2:
+            return gate_accepting(repo, **kwargs)
+        return TestGateResult(False, "tests pass", ["exit 1"], crash="TypeError at x")
+
+    rep = cycle(
+        repo, FakeAsk([block(CODE)] * 2), ledger=ledger, modules=MODS[:1], gate=gate
+    )
+    assert rep.accepted and rep.crashes == ["TypeError at x"]
+    assert "? TypeError at x" in rep.summary()

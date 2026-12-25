@@ -198,7 +198,7 @@ class WriterUnavailable(RuntimeError):
 
 
 def nvidia_ask(
-    api_key: str, model: str = DEFAULT_WRITER_MODEL, timeout: float = 300
+    api_key: str, model: str = DEFAULT_WRITER_MODEL, timeout: float = 600
 ) -> Ask:
     """Plain chat completion; no tools are offered to the model."""
     import httpx
