@@ -36,6 +36,7 @@ from openjarvis.server.origin import (
 from openjarvis.server.practice_routes import router as practice_router
 from openjarvis.server.research_router import router as research_router
 from openjarvis.server.routes import router
+from openjarvis.server.saved_files import router as saved_files_router
 from openjarvis.server.study_routes import router as study_router
 from openjarvis.server.tutor_routes import router as tutor_router
 from openjarvis.server.upload_router import router as upload_router
@@ -537,6 +538,7 @@ def create_app(
     app.include_router(chat_backup_router)
     app.include_router(practice_router)
     app.include_router(worksheet_router)
+    app.include_router(saved_files_router)
     app.include_router(study_router)
     app.include_router(assistant_router)
     app.include_router(voice_router)

@@ -1,4 +1,5 @@
 /** The wire format of the live voice socket, /v1/voice/live. */
+import { actionDetails, type ActionDetails } from '../action-details';
 import { getBase } from '../api';
 import { buildTutorHistory } from '../chat/history';
 import { safeSources, safeStudySources } from '../chat/web';
@@ -22,7 +23,7 @@ export type ServerMessage =
   | { type: 'state'; state: ServerState; reason?: string }
   | { type: 'transcript'; turnId: string; role: LiveRole; delta: string }
   | { type: 'board'; turnId: string; title: string; markdown: string }
-  | { type: 'action'; turnId: string; setting: string; value: string }
+  | { type: 'action'; turnId: string; setting: string; value: string; details: ActionDetails }
   | { type: 'searching'; turnId: string; query: string }
   | { type: 'sources'; turnId: string; items: WebSource[] }
   | { type: 'study'; turnId: string; items: StudySource[] }
@@ -95,7 +96,7 @@ export function parseServerMessage(raw: unknown): ServerMessage | null {
     const setting = text(data.setting);
     const value = typeof data.value === 'number' ? String(data.value) : text(data.value);
     if (setting === null || value === null) return null;
-    return { type: 'action', turnId, setting, value };
+    return { type: 'action', turnId, setting, value, details: actionDetails(data) };
   }
   return null;
 }

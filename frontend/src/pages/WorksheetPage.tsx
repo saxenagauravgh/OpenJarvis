@@ -1,14 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { ArrowLeft, Printer } from 'lucide-react';
+import { ArrowLeft, FileDown, Printer } from 'lucide-react';
 import { Marking } from '../components/Worksheets/Marking';
 import { AnswerKey, QuestionPaper } from '../components/Worksheets/Paper';
 import { printPart } from '../lib/export-pdf';
+import { announceSaved, canSaveFiles, savePart } from '../lib/save-file';
 import { getWorksheet, makeFollowUp, markWorksheet, type Worksheet } from '../lib/worksheets';
 
 const VIEWS = [
   { id: 'paper', name: 'Question paper' },
   { id: 'key', name: 'Answer key' },
+] as const;
+
+/** What goes on paper, and the start of its file name. */
+const PARTS = [
+  { id: 'paper', name: 'question paper', file: 'Worksheet' },
+  { id: 'key', name: 'answer key', file: 'Answer key' },
 ] as const;
 
 /** One worksheet: look at it, print it, and mark it when it comes back. */
@@ -49,6 +56,10 @@ export function WorksheetPage() {
     if (part) void run(() => printPart(`${name} ${number}`, part));
   };
 
+  const save = (part: HTMLDivElement | null, name: string) => {
+    if (part) void run(() => announceSaved(savePart(`${name} ${number}`, part)));
+  };
+
   return (
     <div className="flex-1 overflow-y-auto px-6 py-10">
       <div className="max-w-2xl mx-auto">
@@ -63,23 +74,32 @@ export function WorksheetPage() {
         {sheet && (
           <>
             <div className="mb-4 flex flex-wrap items-center gap-2">
-              <button
-                className="oj-btn"
-                disabled={busy}
-                onClick={() => print(paper.current, 'Worksheet')}
-              >
-                <Printer size={14} aria-hidden /> Print the question paper
-              </button>
-              <button
-                className="oj-btn"
-                disabled={busy}
-                onClick={() => print(key.current, 'Answer key')}
-              >
-                <Printer size={14} aria-hidden /> Print the answer key
-              </button>
-              <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                For a PDF, choose PDF in the print window.
-              </span>
+              {canSaveFiles() &&
+                PARTS.map(({ id, name, file }) => (
+                  <button
+                    key={id}
+                    className="oj-btn"
+                    disabled={busy}
+                    onClick={() => save({ paper, key }[id].current, file)}
+                  >
+                    <FileDown size={14} aria-hidden /> Save the {name}
+                  </button>
+                ))}
+              {PARTS.map(({ id, name, file }) => (
+                <button
+                  key={id}
+                  className="oj-btn"
+                  disabled={busy}
+                  onClick={() => print({ paper, key }[id].current, file)}
+                >
+                  <Printer size={14} aria-hidden /> Print the {name}
+                </button>
+              ))}
+              {!canSaveFiles() && (
+                <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+                  For a PDF, choose PDF in the print window.
+                </span>
+              )}
             </div>
             <div role="group" aria-label="Show" className="mb-3 flex gap-2">
               {VIEWS.map(({ id, name }) => (

@@ -275,7 +275,12 @@ def test_length_finish_reason_and_server_defaults(client, gemini, ollama):
     declared = [
         d["name"] for tool in config.tools for d in tool["function_declarations"]
     ]
-    assert declared == ["change_app_setting", "web_search"]
+    assert declared == [
+        "change_app_setting",
+        "web_search",
+        "save_as_pdf",
+        "follow_study_folder",
+    ]
 
 
 def test_settings_request_becomes_a_proposal_to_confirm(client, gemini, ollama):

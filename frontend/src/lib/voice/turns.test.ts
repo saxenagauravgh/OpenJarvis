@@ -60,7 +60,7 @@ describe('reduceTurns', () => {
     const board: TurnEvent = { type: 'board', turnId: '1', title: "Newton's law", markdown: '$$F = ma$$' };
     const chat = run([said('1', 'Look.'), board, board, said('1', ' See?')]);
     expect(brief(chat)).toEqual([
-      ['assistant', "Look. See?\n\n### Newton's law\n\n$$F = ma$$"],
+      ['assistant', "Look. See?\n\n---\n\n### Newton's law\n\n$$F = ma$$"],
     ]);
     expect(composeReply('', [{ title: '', markdown: 'x' }])).toBe('x');
   });
@@ -71,6 +71,7 @@ describe('reduceTurns', () => {
       turnId: '1',
       setting,
       value,
+      details: {},
     });
     expect(run([action('api_key', 'x'), action('theme', 'neon')])).toEqual([]);
     const [reply] = run([action('theme', 'dark'), said('1', 'Shall I?')]);

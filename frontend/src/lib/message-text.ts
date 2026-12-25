@@ -18,7 +18,8 @@ export function isFenceClosed(block: string): boolean {
 
 /**
  * Rewrite LaTeX \(...\) and \[...\] delimiters (common in local-model output)
- * as $...$ and $$...$$, which the markdown math renderer understands.
+ * as $...$ and $$...$$, which the markdown math renderer understands. A formula
+ * alone on its line is set apart, or it would be drawn as small as in a sentence.
  */
 export function normalizeMathDelimiters(text: string): string {
   // Drawings and graph descriptions must reach their renderers untouched.
@@ -29,6 +30,10 @@ export function normalizeMathDelimiters(text: string): string {
     )
     .replace(/\\\[([\s\S]+?)\\\]/g, (_m, expr: string) => `$$${expr}$$`)
     .replace(/\\\(([\s\S]+?)\\\)/g, (_m, expr: string) => `$${expr}$`)
+    .replace(
+      /^([ \t]*)\$\$([^$\n]+)\$\$[ \t]*$/gm,
+      (_m, indent: string, expr: string) => `${indent}$$\n${indent}${expr.trim()}\n${indent}$$`,
+    )
     .replace(/\u0000(\d+)\u0000/g, (_m, i: string) => blocks[Number(i)]);
 }
 

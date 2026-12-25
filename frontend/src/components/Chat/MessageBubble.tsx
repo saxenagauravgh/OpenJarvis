@@ -7,9 +7,10 @@ import remarkMath from 'remark-math';
 import 'katex/dist/katex.min.css';
 // Chemical equations and units: \ce{...} and \pu{...}.
 import 'katex/contrib/mhchem';
-import { Copy, Check, FileDown, FileText, Image as ImageIcon } from 'lucide-react';
+import { Copy, Check, FileDown, FileText, Image as ImageIcon, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 import { saveAsPdf } from '../../lib/export-pdf';
+import { announceSaved, canSaveFiles, saveAnswers, titleFor } from '../../lib/save-file';
 import { AudioPlayer } from './AudioPlayer';
 import { ToolCallCard } from './ToolCallCard';
 import { ResearchTimeline } from './ResearchTimeline';
@@ -19,7 +20,7 @@ import { SpeakMessageButton } from './SpeakMessageButton';
 import { FeedbackButtons } from './FeedbackButtons';
 import { ImproveAnswer } from './ImproveAnswer';
 import { MessageError, MessageNotices, MessageOutcome } from './MessageStatus';
-import { SettingActionCard } from './SettingActionCard';
+import { ActionCard } from './ActionCard';
 import { SearchStatus, SourceList, StudySourceList, TeamStatus } from './WebProgress';
 import type { ChatMessage } from '../../types';
 import { useAppStore } from '../../lib/store';
@@ -143,8 +144,16 @@ function ScrollTable({ node: _node, ...props }: any) {
   );
 }
 
-function SavePdfButton({ messageId }: { messageId: string }) {
-  const save = () => {
+/** Save the answer in the user's folder, and print it. */
+function PaperButtons({ messageId, live }: { messageId: string; live?: boolean }) {
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    const title = titleFor(useAppStore.getState().messages, messageId);
+    setSaving(true);
+    await announceSaved(saveAnswers(title, [{ messageId, boardOnly: live }]));
+    setSaving(false);
+  };
+  const print = () => {
     const messages = useAppStore.getState().messages;
     const index = messages.findIndex((m) => m.id === messageId);
     const asked = messages[index - 1];
@@ -153,17 +162,46 @@ function SavePdfButton({ messageId }: { messageId: string }) {
       toast.error('Could not open the print dialog.'),
     );
   };
+  const style = 'p-1.5 rounded-md transition-colors cursor-pointer disabled:opacity-50';
+  const colour = { color: 'var(--color-text-tertiary)' };
+  if (!canSaveFiles()) {
+    return (
+      <button
+        type="button"
+        onClick={print}
+        className={style}
+        style={colour}
+        title="Save as PDF (in the dialog choose PDF, then Save as PDF)"
+        aria-label="Save answer as PDF"
+      >
+        <FileDown size={14} />
+      </button>
+    );
+  }
   return (
-    <button
-      type="button"
-      onClick={save}
-      className="p-1.5 rounded-md transition-colors cursor-pointer"
-      style={{ color: 'var(--color-text-tertiary)' }}
-      title="Save as PDF (in the dialog choose PDF, then Save as PDF)"
-      aria-label="Save answer as PDF"
-    >
-      <FileDown size={14} />
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => void save()}
+        disabled={saving}
+        className={style}
+        style={colour}
+        title="Save as a PDF in your folder"
+        aria-label="Save answer as PDF"
+      >
+        <FileDown size={14} />
+      </button>
+      <button
+        type="button"
+        onClick={print}
+        className={style}
+        style={colour}
+        title="Print"
+        aria-label="Print answer"
+      >
+        <Printer size={14} />
+      </button>
+    </>
   );
 }
 
@@ -308,7 +346,7 @@ export function MessageBubble({ message, isLive = false, onRetry, onContinue }: 
       <SourceList sources={message.webSources} />
       <StudySourceList sources={message.studySources} />
 
-      {message.action && <SettingActionCard message={message} />}
+      {message.action && !isLive && <ActionCard message={message} />}
       {message.error && (
         <MessageError
           error={message.error}
@@ -321,7 +359,7 @@ export function MessageBubble({ message, isLive = false, onRetry, onContinue }: 
       {cleanContent && (
         <div className="flex items-center gap-2 mt-1.5">
           <CopyMessageButton content={cleanContent} />
-          {!isLive && <SavePdfButton messageId={message.id} />}
+          {!isLive && <PaperButtons messageId={message.id} live={message.live} />}
           {!isLive && <FeedbackButtons message={message} />}
           {!isLive && message.rating === 'down' && <ImproveAnswer message={message} />}
           {!isLive && (

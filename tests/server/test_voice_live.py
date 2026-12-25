@@ -24,7 +24,7 @@ from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
 from openjarvis.core.config import JarvisConfig  # noqa: E402
 from openjarvis.core.events import EventBus  # noqa: E402
-from openjarvis.server import live_session, safety  # noqa: E402
+from openjarvis.server import live_session, safety, study_folder  # noqa: E402
 from openjarvis.server.app import create_app  # noqa: E402
 from openjarvis.server.live_session import LiveBridge, Turn  # noqa: E402
 from openjarvis.server.tutor_knowledge import StudyMaterial  # noqa: E402
@@ -337,6 +337,8 @@ def test_configuration_is_built_by_the_server(client, gemini):
         "show_on_board",
         "change_app_setting",
         "read_study_material",
+        "save_as_pdf",
+        "follow_study_folder",
         "web_search",
     ]
     assert {d.behavior for d in declared} == {types.Behavior.NON_BLOCKING}
@@ -446,6 +448,34 @@ def test_board_is_shown_and_scheduled_by_whether_audio_started(client, gemini):
         types.FunctionResponseScheduling.WHEN_IDLE,
     ]
     assert session.responses[0].name == "show_on_board"
+
+
+def test_files_and_folders_are_offered_aloud(client, gemini, tmp_path, monkeypatch):
+    home = (tmp_path / "home").resolve()
+    (home / "Downloads" / "Textbooks").mkdir(parents=True)
+    monkeypatch.setattr(study_folder, "_home", lambda: home)
+    monkeypatch.setattr(study_folder, "DEFAULT_CONFIG_DIR", tmp_path / "config")
+    with client.websocket_connect(URL) as ws:
+        ready(ws)
+        session = gemini.sessions[0]
+        save = {"what": "this_answer"}
+        # Nothing is on the board in this turn: it means the answer before.
+        session.push(tool("save_as_pdf", save, "a"))
+        assert event(ws)["value"] == "previous"
+        session.push(server(model_turn=audio(b"aa")), done())
+        assert ws.receive_bytes() == b"aa"
+        assert event(ws)["type"] == "turn_complete"
+        session.push(tool("show_on_board", {"markdown": "F = ma"}, "b"))
+        assert event(ws)["type"] == "board"
+        session.push(tool("save_as_pdf", save, "c"))
+        offer = event(ws)
+        assert (offer["value"], offer["turnId"]) == ("this", 2)
+        folder = {"folder": "tecbook", "inside": "Downloads"}
+        session.push(tool("follow_study_folder", folder, "d"))
+        assert event(ws)["label"] == "Downloads/Textbooks"
+        wait_until(lambda: len(session.responses) == 4)
+    assert "Press Save" in session.responses[0].response["result"]
+    assert "Press Apply" in session.responses[3].response["result"]
 
 
 def test_board_is_capped_and_empty_or_unknown_calls_show_nothing(client, gemini):

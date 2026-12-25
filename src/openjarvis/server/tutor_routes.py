@@ -12,7 +12,8 @@ It talks to the model itself (no server agent) and streams server-sent events:
 ``study``      ``{"items": [{"title", "pages"}]}``, the uploads that were searched
 ``team``       ``{"member": "physics"|"chemistry"|"maths"|"solver"|"checker",
                "label", "status": "working"|"done"|"failed"}``
-``action``     ``{"setting", "value"}`` (a settings change to confirm)
+``action``     ``{"setting", "value", ...}`` (something to confirm: a changed
+               setting, a PDF to save, or a folder to follow)
 ``delta``      ``{"text"}``
 ``notice``     ``{"code": "fallback_model"|"fallback_local"|"attachment_missing"|
                "search_failed"|"team_unavailable", "message"}``
@@ -63,6 +64,7 @@ from openjarvis.server import (
     attachments,
     cloud_router,
     safety,
+    tutor_actions,
     tutor_attachments,
     tutor_browse,
     tutor_search,
@@ -181,6 +183,8 @@ class _Options:
     #: trace label, and nothing goes into the tutor's shared memory.
     tutor: bool = True
     agent: str = "tutor"
+    #: Who is answering; ``None`` for the tutor.
+    assistant: Optional[assistants.Assistant] = None
     #: The uploaded documents, with pages, that the instructions quote.
     study: tuple[dict, ...] = ()
 
@@ -289,6 +293,19 @@ def _with_reference_notes(
         logger.warning("Could not read the uploaded documents", exc_info=True)
     notes = "\n\n".join(part for part in parts if part)
     return (add_to_system(messages, notes) if notes else messages), sources
+
+
+def _saves_this_reply(
+    args: dict[str, Any], messages: list[Message], answer: list[str]
+) -> bool:
+    """Whether the reply being written is what should be saved."""
+    if not any(m.role == Role.ASSISTANT and m.text for m in messages):
+        return True
+    if args.get("what") != "this_answer":
+        return False
+    # "Sure, I will save it." is not what they want in the file.
+    said = len("".join(answer))
+    return said == 0 or said >= tutor_actions.SHORTEST_ANSWER
 
 
 def _without_images(messages: list[Message]) -> list[Message]:
@@ -712,6 +729,8 @@ async def _tutor_events(
         finish_reason = "stop"
         usage = dict(team_usage)
         first_token_at = 0.0
+        #: What the model asked to be done with this reply, once it is written.
+        saving: Optional[dict[str, Any]] = None
         try:
             while True:
                 functions: list[dict[str, Any]] = []
@@ -720,6 +739,10 @@ async def _tutor_events(
                         functions.append(tutor_settings.declaration())
                     if may_search:
                         functions.append(tutor_search.declaration())
+                    if saving is None:
+                        functions += await asyncio.to_thread(
+                            tutor_actions.declarations, options.assistant
+                        )
                 declared = {f["name"] for f in functions}
                 wanted: Optional[str] = None
                 finish_reason = "stop"
@@ -733,17 +756,37 @@ async def _tutor_events(
                         name = call["name"] if call else None
                         if name not in declared:
                             name = None
+                        spoken = ""
                         if name == tutor_settings.TOOL_NAME:
                             action = tutor_settings.validate(call["args"])
                             if action:
                                 yield _sse("action", action)
                             spoken = tutor_settings.reply_for(action)
+                        elif name == tutor_actions.FOLDER_TOOL:
+                            proposal = await asyncio.to_thread(
+                                tutor_actions.propose_folder,
+                                call["args"],
+                                options.assistant,
+                            )
+                            if proposal.action:
+                                yield _sse("action", proposal.action)
+                            spoken = proposal.spoken
+                        elif name == tutor_actions.SAVE_TOOL and saving is None:
+                            if _saves_this_reply(call["args"], messages, answer):
+                                saving = call["args"]
+                            else:
+                                proposal = await asyncio.to_thread(
+                                    tutor_actions.propose_save, call["args"], this=False
+                                )
+                                yield _sse("action", proposal.action)
+                                spoken = proposal.spoken
+                        elif name == tutor_search.TOOL_NAME and wanted is None:
+                            wanted = tutor_search.clean_query(call["args"].get("query"))
+                        if spoken:
                             if answer:
                                 spoken = f"\n\n{spoken}"
                             answer.append(spoken)
                             yield _sse("delta", {"text": spoken})
-                        elif name == tutor_search.TOOL_NAME and wanted is None:
-                            wanted = tutor_search.clean_query(call["args"].get("query"))
                         if event.text:
                             if checking and not answer:
                                 yield _sse(
@@ -760,8 +803,14 @@ async def _tutor_events(
                         if event.usage:
                             pass_usage = event.usage
                 usage = {key: usage[key] + pass_usage.get(key, 0) for key in usage}
-                if wanted is None or finish_reason == "blocked":
+                if finish_reason == "blocked":
                     break
+                if wanted is None:
+                    if saving is None or answer:
+                        break
+                    # It asked to save a reply that it has not written yet.
+                    messages = add_to_system(messages, tutor_actions.WRITE_FIRST)
+                    continue
                 may_search = False
                 no_functions = True
                 if wanted:
@@ -772,6 +821,11 @@ async def _tutor_events(
                 messages = add_to_system(messages, reference)
                 if answer:
                     messages = add_to_system(messages, _continuation("".join(answer)))
+            if saving is not None and answer and finish_reason != "blocked":
+                proposal = await asyncio.to_thread(
+                    tutor_actions.propose_save, saving, this=True
+                )
+                yield _sse("action", proposal.action)
         except Exception as exc:
             google_common.log_failure(
                 logger, f"Tutor reply from {candidate.model} failed", exc
@@ -993,6 +1047,7 @@ async def tutor_chat(body: TutorChatRequest, request: Request):
         team=body.team and assistant.feature("expert_team") and not body.hintOnly,
         tutor=assistant.tutor,
         agent="tutor" if assistant.tutor else assistant.id,
+        assistant=assistant,
         typed=tuple(
             turn.content.strip()
             for turn in body.messages

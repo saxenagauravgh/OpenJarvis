@@ -1122,6 +1122,7 @@
     box-shadow: none !important;
     text-shadow: none !important;
   }
+  #print-root h1, #print-root h2, #print-root h3 { font-weight: 700; }
   #print-root h1 { font-size: 16pt; margin: 0 0 5mm; border-bottom: 1px solid #999; padding-bottom: 2mm; }
   #print-root .print-question { font-weight: 600; margin: 6mm 0 2mm; }
   #print-root pre, #print-root table, #print-root .katex-display { break-inside: avoid; }
@@ -1131,7 +1132,9 @@
   /* KaTeX hides spacing glyphs (many in chemistry) with a transparent colour,
      which the ink colour above must not override. */
   #print-root .katex [style*="color:transparent"],
-  #print-root .katex [style*="color:transparent"] * { color: transparent !important; }
+  #print-root .katex [style*="color:transparent"] *,
+  #print-root .katex [style*="color: transparent"],
+  #print-root .katex [style*="color: transparent"] * { color: transparent !important; }
   /* Nothing can be scrolled on paper. */
   #print-root .table-scroll, #print-root .katex-display { overflow: visible !important; }
   #print-root [data-no-print] { display: none !important; }

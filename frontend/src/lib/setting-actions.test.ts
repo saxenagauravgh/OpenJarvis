@@ -13,4 +13,27 @@ describe('parseAction', () => {
     expect(parseAction('apiKey', 'secret')).toBeUndefined();
     expect(parseAction('toString', 'x')).toBeUndefined();
   });
+
+  it('reads an offer to save, with a folder only when it is complete', () => {
+    expect(parseAction('save_answer', 'previous')).toEqual({
+      setting: 'save_answer',
+      value: 'previous',
+      status: 'proposed',
+    });
+    const folder = { path: '/Users/me/JEE', label: 'JEE' };
+    expect(parseAction('save_answer', 'this', folder)).toMatchObject(folder);
+    expect(parseAction('save_answer', 'this', { path: '/etc' })).not.toHaveProperty('path');
+    expect(parseAction('save_answer', 'everything')).toBeUndefined();
+  });
+
+  it('reads a folder only when it says which one and for whom', () => {
+    const details = { label: 'Downloads/Textbooks', assistantName: 'IIT Coach', assistant: 'iit' };
+    expect(parseAction('study_folder', '/Users/me/Downloads/Textbooks', details)).toMatchObject({
+      ...details,
+      replaces: '',
+      status: 'proposed',
+    });
+    expect(parseAction('study_folder', '/x', { label: 'x' })).toBeUndefined();
+    expect(parseAction('study_folder', '', details)).toBeUndefined();
+  });
 });

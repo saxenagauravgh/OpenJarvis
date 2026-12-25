@@ -20,6 +20,7 @@ import { FollowUps } from './FollowUps';
 import { toast } from 'sonner';
 import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X, FileDown, PencilLine } from 'lucide-react';
 import { saveAsPdf } from '../../lib/export-pdf';
+import { announceSaved, canSaveFiles, saveAnswers } from '../../lib/save-file';
 import { listConnectors } from '../../lib/connectors-api';
 
 function getGreeting(): string {
@@ -261,7 +262,12 @@ export function ChatArea() {
                   ? [{ messageId: m.id, question: messages[i - 1]?.role === 'user' ? messages[i - 1].content : undefined }]
                   : [],
               );
-              void saveAsPdf(messages[0]?.content.slice(0, 60) || 'Tutor notes', answers).catch(() =>
+              const title = messages[0]?.content.slice(0, 60) || 'Tutor notes';
+              if (canSaveFiles()) {
+                void announceSaved(saveAnswers(title, answers));
+                return;
+              }
+              void saveAsPdf(title, answers).catch(() =>
                 toast.error('Could not open the print dialog.'),
               );
             }}

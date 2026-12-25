@@ -1,7 +1,8 @@
 /** Apply the settings changes the tutor proposes, once the user agrees. */
 
 import { useAppStore } from './store';
-import type { SettingAction } from '../types';
+import type { AppAction, SettingAction } from '../types';
+import type { ActionDetails } from './action-details';
 
 const CHOICES: Record<string, readonly string[]> = {
   theme: ['light', 'dark', 'system', 'hud'],
@@ -19,7 +20,25 @@ const LABELS: Record<SettingAction['setting'], string> = {
 };
 
 /** The app checks proposals itself and never trusts what arrives. */
-export function parseAction(setting: string, value: string): SettingAction | undefined {
+export function parseAction(
+  setting: string,
+  value: string,
+  details: ActionDetails = {},
+): AppAction | undefined {
+  if (setting === 'save_answer') {
+    if (value !== 'this' && value !== 'previous') return undefined;
+    const { path, label } = details;
+    return { setting, value, status: 'proposed', ...(path && label ? { path, label } : {}) };
+  }
+  if (setting === 'study_folder') {
+    const { label, assistant = '', assistantName, replaces = '', previous = '' } = details;
+    if (!value || !label || !assistantName) return undefined;
+    return { setting, value, label, assistant, assistantName, replaces, previous, status: 'proposed' };
+  }
+  return parseSetting(setting, value);
+}
+
+function parseSetting(setting: string, value: string): SettingAction | undefined {
   const speed = Number(value);
   const allowed =
     setting === 'voice_speed'
@@ -60,7 +79,7 @@ function write(setting: SettingAction['setting'], value: string): void {
 
 /** Make the change and report the action as applied, remembering the old value. */
 export function applyAction(action: SettingAction): SettingAction {
-  if (!parseAction(action.setting, action.value)) return { ...action, status: 'dismissed' };
+  if (!parseSetting(action.setting, action.value)) return { ...action, status: 'dismissed' };
   const previous = read(action.setting);
   write(action.setting, action.value);
   return { ...action, status: 'applied', previous };

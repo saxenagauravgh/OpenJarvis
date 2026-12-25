@@ -200,7 +200,7 @@ export interface ChatMessage {
   /** Progress of the expert team on this reply. */
   team?: TeamProgress[];
   /** A settings change proposed with this reply. */
-  action?: SettingAction;
+  action?: AppAction;
   finishReason?: FinishReason;
   /** The server's record of this reply; what a thumbs rating refers to. */
   traceId?: string;
@@ -219,6 +219,36 @@ export interface SettingAction {
   /** What the setting was before it was applied, for Undo. */
   previous?: string;
 }
+
+/** An answer to save as a PDF: the one with this offer, or the one before. */
+export interface SaveAction {
+  setting: 'save_answer';
+  value: 'this' | 'previous';
+  status: 'proposed' | 'applied' | 'dismissed';
+  /** The folder that was asked for; the usual one if there is none. */
+  path?: string;
+  /** *path* as a person would name it. */
+  label?: string;
+  /** The file, once it was saved. */
+  saved?: { name: string; folder: string };
+}
+
+/** A folder for the Study Material of an assistant. */
+export interface FolderAction {
+  setting: 'study_folder';
+  /** The full path. */
+  value: string;
+  label: string;
+  /** '' for the tutor. */
+  assistant: string;
+  assistantName: string;
+  status: 'proposed' | 'applied' | 'dismissed';
+  /** The folder it uses until now: as a person would name it, and the full path. */
+  replaces: string;
+  previous: string;
+}
+
+export type AppAction = SettingAction | SaveAction | FolderAction;
 
 export interface Conversation {
   id: string;

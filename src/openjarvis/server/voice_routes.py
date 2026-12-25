@@ -176,6 +176,7 @@ async def live_voice(websocket: WebSocket) -> None:
             and assistant.feature("web_search"),
             tutor=assistant.tutor,
             shelf=shelf_of(assistant.id),
+            assistant=assistant,
             languages=assistant.languages,
             detail=_detail(start.get("detail")),
         )

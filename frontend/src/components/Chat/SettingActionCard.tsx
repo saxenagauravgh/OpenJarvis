@@ -3,11 +3,16 @@ import { actionLabel, applyAction, undoAction } from '../../lib/setting-actions'
 import type { ChatMessage, SettingAction } from '../../types';
 
 /** A proposed settings change, applied only when the user presses Apply. */
-export function SettingActionCard({ message }: { message: ChatMessage }) {
+export function SettingActionCard({
+  message,
+  action,
+}: {
+  message: ChatMessage;
+  action: SettingAction;
+}) {
   const activeId = useAppStore((s) => s.activeId);
   const patchMessage = useAppStore((s) => s.patchMessage);
-  const action = message.action;
-  if (!action || !activeId) return null;
+  if (!activeId) return null;
 
   const save = (next: SettingAction) => patchMessage(activeId, message.id, { action: next });
   const button = 'hud-pill px-3 py-1 rounded-full text-xs cursor-pointer';

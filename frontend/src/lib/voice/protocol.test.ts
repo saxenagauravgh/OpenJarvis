@@ -17,7 +17,7 @@ describe('parseServerMessage', () => {
     { type: 'state', state: 'closed', reason: 'idle' },
     { type: 'transcript', turnId: 't1', role: 'user', delta: 'Hi' },
     { type: 'board', turnId: 't1', title: 'Ohm', markdown: '$V=IR$' },
-    { type: 'action', turnId: 't1', setting: 'theme', value: 'dark' },
+    { type: 'action', turnId: 't1', setting: 'theme', value: 'dark', details: {} },
     { type: 'interrupted', turnId: 't1' },
     { type: 'searching', turnId: 't1', query: 'moon gravity' },
     { type: 'sources', turnId: 't1', items: [{ title: 'NASA', url: 'https://nasa.gov/moon' }] },

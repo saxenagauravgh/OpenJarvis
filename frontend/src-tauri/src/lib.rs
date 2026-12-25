@@ -6,6 +6,9 @@ use tauri::Manager;
 use tauri_plugin_autostart::MacosLauncher;
 use tokio::sync::Mutex;
 
+#[cfg(target_os = "macos")]
+mod page_pdf;
+
 const OLLAMA_PORT: u16 = 11434;
 const JARVIS_PORT: u16 = 8000;
 #[cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
@@ -3217,6 +3220,37 @@ fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
     window.print().map_err(|err| format!("Could not open the print dialog: {err}"))
 }
 
+/// The page as it would be printed, as the bytes of a PDF. macOS only.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn page_pdf(window: tauri::WebviewWindow) -> Result<tauri::ipc::Response, String> {
+    let folder = tempfile::tempdir().map_err(|err| format!("Could not make the PDF: {err}"))?;
+    let file = folder.path().join("page.pdf");
+    let (tell, told) = std::sync::mpsc::channel();
+    let target = file.clone();
+    window
+        .with_webview(move |webview| {
+            // Runs on the main thread, with the window's own web view.
+            let _ = tell.send(unsafe { page_pdf::begin(webview.inner().cast(), &target) });
+        })
+        .map_err(|err| format!("Could not make the PDF: {err}"))?;
+    let pdf = tauri::async_runtime::spawn_blocking(move || {
+        told.recv()
+            .map_err(|_| "Could not make the PDF.".to_string())??;
+        page_pdf::finished(&file)
+    })
+    .await
+    .map_err(|err| format!("Could not make the PDF: {err}"))??;
+    Ok(tauri::ipc::Response::new(pdf))
+}
+
+/// Elsewhere the app opens the print dialog instead of calling this.
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+async fn page_pdf() -> Result<(), String> {
+    Err("Use the print dialog on this computer.".into())
+}
+
 /// Check speech backend health.
 #[tauri::command]
 async fn speech_health(api_url: String) -> Result<serde_json::Value, String> {
@@ -3731,6 +3765,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             print_page,
+            page_pdf,
             get_setup_status,
             get_api_base,
             start_backend,

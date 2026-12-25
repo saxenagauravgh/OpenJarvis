@@ -8,6 +8,7 @@ import type {
   WebSource,
 } from '../types';
 import { getBase, authHeaders, isLocalAuthFailure, LOCAL_LOCKED_MESSAGE, reportLocalServerLocked } from './api';
+import { actionDetails, type ActionDetails } from './action-details';
 import { safeSources, safeStudySources, TEAM_MEMBERS, type WebSearchMode } from './chat/web';
 import { timeZoneHeaders } from './timezone';
 
@@ -101,7 +102,7 @@ export type TutorEvent =
   | { type: 'study'; items: StudySource[] }
   | ({ type: 'team' } & TeamProgress)
   /** A settings change the tutor proposes; the user decides. */
-  | { type: 'action'; setting: string; value: string }
+  | { type: 'action'; setting: string; value: string; details: ActionDetails }
   | { type: 'done'; finishReason: FinishReason; usage?: TokenUsage; traceId?: string }
   | { type: 'error'; code: string; message: string; retryable: boolean };
 
@@ -185,7 +186,12 @@ function parseTutorEvent({ event, data }: SSEEvent): TutorEvent | undefined {
       return { type: 'team', member, label: text(payload.label) || member, status };
     }
     case 'action':
-      return { type: 'action', setting: text(payload.setting), value: text(payload.value) };
+      return {
+        type: 'action',
+        setting: text(payload.setting),
+        value: text(payload.value),
+        details: actionDetails(payload),
+      };
     case 'done':
       return {
         type: 'done',

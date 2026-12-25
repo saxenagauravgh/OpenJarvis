@@ -261,7 +261,7 @@ async function streamReply(
         notices.push({ code: event.code, message: event.message });
         store.patchMessage(convId, reply.id, { content, notices: [...notices] });
       } else if (event.type === 'action') {
-        const action = parseAction(event.setting, event.value);
+        const action = parseAction(event.setting, event.value, event.details);
         if (action) store.patchMessage(convId, reply.id, { content, action });
       } else if (event.type === 'done') {
         finishReason = event.finishReason;

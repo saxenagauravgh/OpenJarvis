@@ -83,11 +83,19 @@ def _in_cloud_drive(inside: tuple[str, ...]) -> bool:
     return inside[:2] in _CLOUD and len(inside) >= 4
 
 
-def usable(path: str) -> Path:
+def shown(path: str) -> str:
+    """*path* as a person would name it: ``Documents/JEE``."""
+    try:
+        return Path(path).relative_to(_home()).as_posix() if path else ""
+    except ValueError:
+        return path
+
+
+def usable(path: str, *, for_saving: bool = False) -> Path:
     """The folder at *path*, or :class:`FolderError` if it must not be used.
 
     A whole home folder, Documents or a disk would bring in private papers that
-    have nothing to do with studying.
+    have nothing to do with studying. Saving a new file in Documents is fine.
     """
     try:
         folder = Path(path).expanduser().resolve(strict=True)
@@ -100,7 +108,8 @@ def usable(path: str) -> Path:
         raise FolderError("That is too much. Choose a folder with only study files.")
     if folder.is_relative_to(home):
         inside = folder.relative_to(home).parts
-        if len(inside) == 1 and inside[0].lower() in _WHOLE_ACCOUNT:
+        whole = len(inside) == 1 and inside[0].lower() in _WHOLE_ACCOUNT
+        if whole and not for_saving:
             raise FolderError(
                 f"{inside[0]} may hold private papers too. Make a folder inside it, "
                 "such as JEE, and choose that."
@@ -167,7 +176,13 @@ def _entries(folder: Path) -> Iterator[os.DirEntry[str]]:
 
 
 def _look(root: Path) -> _Found:
-    """The files that can be read, without following links out of the folder."""
+    """The files that can be read, without following links out of the folder.
+
+    PDFs that Jarvis saved there are left out: its answers are not a source.
+    """
+    from openjarvis.server.saved_files import saved_here
+
+    own = saved_here()
     found = _Found({}, [])
     waiting = [(root, "", 0)]
     seen = 0
@@ -198,7 +213,7 @@ def _look(root: Path) -> _Found:
                 except OSError:
                     found.closed.append(name)
                     continue
-                if not is_sensitive_file(entry.path):
+                if entry.path not in own and not is_sensitive_file(entry.path):
                     found.files[name] = (info.st_size, info.st_mtime)
     return found
 
@@ -428,6 +443,11 @@ async def stop(shelf: str) -> None:
         entry = _load().get(shelf)
         if entry:
             await asyncio.to_thread(_drop, shelf, entry)
+
+
+def path_of(shelf: str) -> str:
+    """The folder that is followed, or "" if there is none."""
+    return _load().get(shelf, {}).get("path", "")
 
 
 def status(shelf: str) -> dict[str, Any]:

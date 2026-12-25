@@ -66,7 +66,9 @@ export function composeReply(spoken: string, boards: Turn['boards']): string {
     const heading = title.replace(/\s+/g, ' ').trim();
     return [heading && `### ${heading}`, markdown.trim()].filter(Boolean).join('\n\n');
   });
-  return [spoken.trim(), ...parts].filter(Boolean).join('\n\n');
+  const said = spoken.trim();
+  // The line lets a PDF leave out what was only said.
+  return [said, said && parts.length && '---', ...parts].filter(Boolean).join('\n\n');
 }
 
 export function reduceTurns(
@@ -219,7 +221,7 @@ export function reduceTurns(
   }
 
   if (event.type === 'action') {
-    const action = parseAction(event.setting, event.value);
+    const action = parseAction(event.setting, event.value, event.details);
     if (!action) return { state, changes };
     reply({ action });
     return save();

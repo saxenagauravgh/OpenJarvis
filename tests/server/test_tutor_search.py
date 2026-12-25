@@ -34,6 +34,9 @@ from tests.server.test_tutor_routes import (  # noqa: E402, F401
     ollama,
 )
 
+#: Offered in every reply that may call functions.
+FILES = ["save_as_pdf", "follow_study_folder"]
+
 HIT = {
     "title": "JEE dates",
     "href": "https://example.org/jee",
@@ -220,7 +223,7 @@ def test_auto_search_makes_a_second_reply_without_functions(
     assert events[-1][1]["usage"]["total_tokens"] == 30
     assert [q for q, _ in web.calls] == ["jee 2027 date"]
     first, second = gemini.calls
-    assert declared(first) == ["change_app_setting", "web_search"]
+    assert declared(first) == ["change_app_setting", "web_search", *FILES]
     assert declared(second) == []
     assert HIT["body"] not in first["config"].system_instruction
     assert HIT["body"] in second["config"].system_instruction
@@ -270,7 +273,7 @@ def test_search_off_declares_nothing_and_never_searches(client, gemini, ollama, 
 
     ask(client, webSearch="off")
 
-    assert declared(gemini.calls[0]) == ["change_app_setting"]
+    assert declared(gemini.calls[0]) == ["change_app_setting", *FILES]
     assert not web.calls
 
 
@@ -429,7 +432,7 @@ def test_when_every_expert_fails_the_tutor_answers_alone(client, team, ollama):
     assert notice["code"] == "team_unavailable"
     assert events[-2][1] == {"text": "plain answer"}
     assert "checker" not in [m for m, _ in statuses(events)]
-    assert declared(team.calls[-1]) == ["change_app_setting", "web_search"]
+    assert declared(team.calls[-1]) == ["change_app_setting", "web_search", *FILES]
 
 
 def test_a_failing_checker_uses_the_normal_fallbacks(client, team, ollama):

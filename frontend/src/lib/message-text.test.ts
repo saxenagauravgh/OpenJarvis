@@ -48,10 +48,17 @@ describe('toSpeakableText maths', () => {
 });
 
 describe('normalizeMathDelimiters', () => {
+  it('sets a formula apart when it is alone on its line', () => {
+    expect(normalizeMathDelimiters('So:\n$$F = ma$$\nDone')).toBe('So:\n$$\nF = ma\n$$\nDone');
+    expect(normalizeMathDelimiters('1. So\n   $$a$$')).toBe('1. So\n   $$\n   a\n   $$');
+    expect(normalizeMathDelimiters('here $$a$$ inside')).toBe('here $$a$$ inside');
+    expect(normalizeMathDelimiters('$$\na\n$$')).toBe('$$\na\n$$');
+  });
+
   it('converts \\( \\) and \\[ \\] to dollar delimiters', async () => {
     const { normalizeMathDelimiters } = await import('./message-text');
     expect(normalizeMathDelimiters('p = \\(\\frac{5}{8}\\)')).toBe('p = $\\frac{5}{8}$');
-    expect(normalizeMathDelimiters('\\[ x^2 \\]')).toBe('$$ x^2 $$');
+    expect(normalizeMathDelimiters('so \\[ x^2 \\]')).toBe('so $$ x^2 $$');
     expect(normalizeMathDelimiters('no maths here')).toBe('no maths here');
   });
 });

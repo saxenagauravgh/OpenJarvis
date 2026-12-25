@@ -25,8 +25,10 @@ from typing import Any, Optional, Union
 from openjarvis.core import config as core_config
 from openjarvis.engine import google_common
 from openjarvis.server import (
+    assistants,
     attachments,
     safety,
+    tutor_actions,
     tutor_knowledge,
     tutor_search,
     tutor_settings,
@@ -277,6 +279,7 @@ def live_config(
     *,
     web_search: bool = True,
     tutor: bool = True,
+    offers: Sequence[dict[str, Any]] = (),
 ) -> Any:
     """A fresh ``LiveConnectConfig`` (the SDK modifies the one it is given)."""
     from google.genai import types
@@ -313,6 +316,10 @@ def live_config(
             **tutor_knowledge.study_tool(), behavior=types.Behavior.NON_BLOCKING
         )
     )
+    declarations += [
+        types.FunctionDeclaration(**offer, behavior=types.Behavior.NON_BLOCKING)
+        for offer in offers
+    ]
     if web_search:
         declarations.append(
             types.FunctionDeclaration(
@@ -434,8 +441,13 @@ class LiveBridge:
         languages: Sequence[str] = ALL_LANGUAGES,
         detail: str = DETAIL_FULL,
         shelf: str = tutor_knowledge.TUTOR_SHELF,
+        assistant: Optional[assistants.Assistant] = None,
     ) -> None:
         self._client = client
+        #: Who is speaking; ``None`` for the tutor.
+        self._assistant = assistant
+        #: The turn in which something was last put on the board.
+        self._board_turn = 0
         #: Whose documents it may read.
         self._shelf = shelf
         self._detail = detail if detail in DETAILS else DETAIL_FULL
@@ -718,6 +730,9 @@ class LiveBridge:
                     files=files,
                 )
             context = None
+            offers = await asyncio.to_thread(
+                tutor_actions.declarations, self._assistant
+            )
             try:
                 context = self._connect(
                     live_config(
@@ -725,6 +740,7 @@ class LiveBridge:
                         self._handle,
                         web_search=self._web_search,
                         tutor=self._tutor,
+                        offers=offers,
                     )
                 )
                 session = await asyncio.wait_for(
@@ -970,6 +986,8 @@ class LiveBridge:
             if action:
                 self._emit({"type": "action", "turnId": self._turn_id, **action})
             response = {"result": tutor_settings.reply_for(action)}
+        elif call.name in tutor_actions.TOOLS:
+            response = {"result": await self._offer(call.name, args)}
         else:
             response = {"error": "That tool does not exist."}
         # SILENT before any speech would leave the whole turn without audio.
@@ -1060,10 +1078,26 @@ class LiveBridge:
         except Exception as exc:  # noqa: BLE001 — receiving notices a lost session
             google_common.log_failure(logger, "Could not return search results", exc)
 
+    async def _offer(self, name: str, args: dict[str, Any]) -> str:
+        """Show a button for a file or folder; returns what to say about it."""
+        turn_id = self._turn_id
+        if name == tutor_actions.FOLDER_TOOL:
+            offer = await asyncio.to_thread(
+                tutor_actions.propose_folder, args, self._assistant
+            )
+        else:
+            # What is worth keeping is on the board, so that is what "this" means.
+            this = args.get("what") == "this_answer" and self._board_turn == turn_id
+            offer = await asyncio.to_thread(tutor_actions.propose_save, args, this=this)
+        if offer.action:
+            self._emit({"type": "action", "turnId": turn_id, **offer.action})
+        return offer.spoken or "Tell them to press Save to keep this as a PDF."
+
     def _show_on_board(self, args: dict[str, Any]) -> dict[str, str]:
         markdown = str(args.get("markdown") or "").strip()
         if not markdown:
             return {"error": "Nothing was shown: markdown is required."}
+        self._board_turn = self._turn_id
         shortened = len(markdown) > MAX_BOARD_CHARS
         self._emit(
             {
