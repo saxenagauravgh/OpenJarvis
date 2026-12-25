@@ -39,7 +39,7 @@ CHAPTERS: dict[str, tuple[str, int]] = {
     "sequences_series": ("Sequences and series", 11),
     "trigonometry": ("Trigonometry", 11),
     "coordinate_geometry": ("Coordinate geometry", 11),
-    "limits_derivatives": ("Limits and derivatives", 11),
+    "limits_derivatives": ("Limits, derivatives, maxima and minima", 11),
     "integrals": ("Integrals", 12),
     "vectors": ("Vectors", 12),
     "probability": ("Probability", 12),
@@ -136,7 +136,7 @@ def pretty(text: str, subject: str) -> str:
     text = re.sub(r"\b(\d+)\.0\b(?!\d)", r"\1", text)
     # "1x + 0y + -3" is "x - 3".
     text = re.sub(r"(?<![\d.])1(?=[xy]\b)", "", text)
-    text = re.sub(r" [+-] 0(?:[xy]\b| (?==))", "", text)
+    text = re.sub(r" [+-] 0(?:[xy]\b|(?= [=<>≤≥]))", "", text)
     text = re.sub(r"  +(?==)", " ", text).replace("+ -", "- ")
     if subject == "chemistry":
         text = re.sub(r"\b(Zn|Cu)2\+", r"\1²⁺", text)

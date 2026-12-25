@@ -214,7 +214,7 @@ Keywords: lesson plan, worksheet, i teach, my students, question paper, class 10
 3. Lesson: prior-knowledge check, short explanation, modelled example, guided practice, independent practice, exit question.
 4. Name likely misconceptions and a question that exposes each.
 5. Worksheet: grade difficulty from basic to application, add support and stretch items.
-6. Provide a separate answer key with working and marks; verify every item.
+6. Give all the questions first, numbered, with no answers or hints among them, so that this reply can be printed for the students. Say that the answer key comes next. Give the key with working and marks in the next reply, or after a heading of its own if they want both at once; verify every item.
 7. Flag syllabus points to check against the current board document; suggest safe, low-cost demonstrations with precautions.
 **Example exchange:**
 Teacher: 40-minute lesson on Ohm's law, Class 10.

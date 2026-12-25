@@ -52,10 +52,16 @@ export const QuestionPaper = forwardRef<HTMLDivElement, { sheet: Worksheet; hidd
           sheet={sheet}
           heading="Worksheet"
           below={
-            <p>
-              Name: ______________________ &nbsp; Date: ______________ &nbsp; Marks: ______ /{' '}
-              {sheet.count}
-            </p>
+            <>
+              <p>
+                Name: ______________________ &nbsp; Date: ______________ &nbsp; Marks: ______ /{' '}
+                {sheet.count}
+              </p>
+              <p className="mt-2">
+                Give number answers as decimals to 3 significant figures, such as 10.7. You may use
+                a calculator or tables.
+              </p>
+            </>
           }
         >
           {(question) => (
@@ -83,7 +89,12 @@ export const AnswerKey = forwardRef<HTMLDivElement, { sheet: Worksheet; hidden?:
   function AnswerKey({ sheet, hidden }, ref) {
     return (
       <div ref={ref} hidden={hidden}>
-        <Sheet sheet={sheet} heading="Answer key for worksheet" below={<p>For the teacher</p>}>
+        <Sheet sheet={sheet} heading="Answer key for worksheet" below={
+          <p>
+            For the teacher. Accept 3 significant figures, and exact answers of the same value: 32/3
+            for 10.67, or 10√3 for 17.32.
+          </p>
+        }>
           {(question) => (
             <>
               <p style={SOFT}>{question.prompt}</p>

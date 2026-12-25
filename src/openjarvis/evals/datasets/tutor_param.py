@@ -67,6 +67,7 @@ import math
 import random
 import re
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
 from typing import Callable
 
@@ -203,17 +204,23 @@ MASS = {
 }
 
 
+_SUBSCRIPTS = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
+
+
 def _fmt(x) -> str:
-    """Plain decimal string with 4 significant figures (never scientific)."""
-    v = float(x)
-    if v == 0:
+    """Plain decimal string with 4 significant figures (never scientific).
+
+    A last 5 is rounded up, as at school: 0.15625 is 0.1563.
+    """
+    if isinstance(x, Fraction):
+        value = Decimal(x.numerator) / Decimal(x.denominator)
+    else:
+        value = Decimal(repr(float(x)))
+    if abs(value) < Decimal("1e-9"):  # cos 90° comes out as 6e-126
         return "0"
-    s = f"{v:.4g}"
-    if "e" in s or "E" in s:
-        w = float(s)
-        s = str(int(round(w))) if abs(w) >= 1 else format(w, "f").rstrip("0")
-        s = s.rstrip(".")
-    return s
+    last = Decimal(1).scaleb(value.adjusted() - 3)
+    text = format(value.quantize(last, ROUND_HALF_UP), "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def _num(r: random.Random, lo: int, hi: int) -> int:
@@ -453,13 +460,15 @@ def _p_disc(r):
 def _p_roll(r):
     th = r.choice([30, 37, 45])
     L = r.choice([2, 3, 4, 5])
-    s = sp.sin(sp.Rational(th) * sp.pi / 180)
+    # In class, 37 degrees is the angle of the 3-4-5 triangle.
+    s = sp.Rational(3, 5) if th == 37 else _sin(th)
+    given = ", sin 37 degrees = 0.6" if th == 37 else ""
     a = sp.Rational(2, 3) * sp.Rational(98, 10) * s
     v = sp.sqrt(2 * a * L)
     return _explain(
         _numeric(
             f"A solid cylinder rolls without slipping from rest down an incline "
-            f"of angle {th} degrees through {L} m along the slope (g = 9.8 m/s^2). "
+            f"of angle {th} degrees through {L} m along the slope (g = 9.8 m/s^2{given}). "
             f"Find its speed at the bottom in m/s.",
             sp.N(v),
             "m/s",
@@ -681,7 +690,7 @@ def _p_snell(r):
     ang = _deg(sp.asin(_sin(i) / sp.Rational(n.numerator, n.denominator)))
     return _explain(
         _numeric(
-            f"A ray of light in air strikes a glass-like medium of refractive "
+            f"A ray of light in air strikes a transparent medium of refractive "
             f"index {float(n)} at an angle of incidence of {i} degrees. Find the "
             f"angle of refraction in degrees.",
             ang,
@@ -734,8 +743,9 @@ def _p_isoth(r):
     w = sp.Rational(n) * sp.Rational(8314, 1000) * T * sp.log(ratio)
     return _explain(
         _numeric(
-            f"{n} mol of an ideal gas expands isothermally at {T} K until its "
-            f"volume becomes {ratio} times the initial volume (R = 8.314 J/mol K). "
+            f"{n} mol of an ideal gas expands isothermally and reversibly at {T} K "
+            f"until its volume becomes {ratio} times the initial volume "
+            f"(R = 8.314 J/mol K). "
             f"Find the work done by the gas in joules.",
             sp.N(w),
             "J",
@@ -1004,10 +1014,13 @@ def _c_hess(r):
 @_t("chemistry", "thermochemistry", "medium", True)
 def _c_bomb(r):
     M = r.choice([16, 32, 46])
-    mg = r.choice([F(1, 2), F(1), F(2)])
-    w = r.choice([1, 2, 3])
-    dT = r.choice([5, 8, 10, 12])
-    q = F(418, 100) * w * dT
+    while True:
+        mg = r.choice([F(1, 2), F(1), F(2)])
+        w = r.choice([1, 2, 3])
+        dT = r.choice([5, 8, 10, 12])
+        q = F(418, 100) * w * dT
+        if 15 <= q / mg <= 56:  # kJ per gram, as real fuels give
+            break
     dh = q / (mg / M)
     return _explain(
         _numeric(
@@ -1172,8 +1185,8 @@ def _c_dalton(r):
             r"Mole fraction of <na>: $\frac{<xa>}{<xa> + <xb>} = <x>$",
             r"Partial pressure: $<x>\times<P> = <ans>$ atm",
         ],
-        na=na,
-        nb=nb,
+        na=na.translate(_SUBSCRIPTS),
+        nb=nb.translate(_SUBSCRIPTS),
         ga=ga,
         gb=gb,
         ma=ma,
@@ -1276,7 +1289,7 @@ _ISOMERS_BY_CHAIN = {
 
 @_t("chemistry", "organic_basics", "medium")
 def _c_isomers(r):
-    n = _num(r, 4, 9)
+    n = _num(r, 4, 7)  # beyond this there are too many to count by hand
     return _explain(
         _Spec(
             f"How many structural (constitutional) isomers does the alkane "
@@ -1864,7 +1877,7 @@ def _m_binom(r):
     return _explain(
         _numeric(
             f"A fair coin is tossed {n} times. Find the probability of getting "
-            f"exactly {k} heads, as a decimal.",
+            f"exactly {k} {'head' if k == 1 else 'heads'}, as a decimal.",
             F(math.comb(n, k), 2**n),
             "",
         ),

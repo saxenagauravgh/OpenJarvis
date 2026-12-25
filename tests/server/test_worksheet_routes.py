@@ -49,7 +49,7 @@ def test_questions_are_shared_fairly_among_chapters_and_types():
 def test_every_chapter_can_fill_a_sheet_without_a_repeat():
     for topic in CHAPTERS:
         names = worksheets.choose([topic], "", 12, random.Random(2))
-        shown = [(q.prompt, q.options) for q in map(load, names)]
+        shown = [worksheets._same(q) for q in map(load, names)]
         assert len(names) == 12 and len(set(shown)) == 12, topic
 
 
@@ -110,6 +110,34 @@ def test_the_follow_up_has_new_numbers_for_what_went_wrong(client):
     }
 
 
+def test_a_follow_up_has_no_question_of_the_first_sheet():
+    for topic in CHAPTERS:
+        first = worksheets.choose([topic], "", 6, random.Random(4))
+        again = worksheets.choose_again(first, first, random.Random(5))
+        assert {n.partition(".")[0] for n in first} == {
+            n.partition(".")[0] for n in again
+        }
+        seen = {worksheets._same(load(name)) for name in first}
+        old = [n for n in again if worksheets._same(load(n)) in seen]
+        # Only a type with very few versions may come back as it was.
+        assert len(old) <= 1, topic
+
+
+def test_the_key_fits_the_paper_after_the_app_has_changed(client, monkeypatch):
+    sheet = _post(client, topics=["optics"], count=3)
+    monkeypatch.setattr("openjarvis.practice.questions.load", lambda name: None)
+    assert client.get(f"{URL}/1").json() == sheet
+
+
+def test_a_sheet_from_an_older_version_still_opens(client, tmp_path):
+    sheet = _post(client, topics=["optics"], count=3)
+    path = tmp_path / "worksheets.json"
+    data = json.loads(path.read_text())
+    del data["sheets"][0]["printed"]
+    path.write_text(json.dumps(data))
+    assert client.get(f"{URL}/1").json() == sheet
+
+
 def test_all_right_needs_no_follow_up(client):
     _post(client, topics=["optics"], count=3)
     assert _post(client, "/1/marks", wrong=[])["wrong"] == []
@@ -147,7 +175,7 @@ def test_the_learners_own_mistake_book_is_left_alone(client, tmp_path):
     # Nothing in the file could name a learner.
     (sheet,) = json.loads((tmp_path / "worksheets.json").read_text())["sheets"]
     assert set(sheet) == {
-        "number", "made", "topics", "questions", "level", "follows", "wrong"
+        "number", "made", "topics", "questions", "level", "follows", "wrong", "printed"
     }  # fmt: skip
 
 

@@ -14,7 +14,7 @@ from collections.abc import Collection, Iterable
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from openjarvis.security.file_utils import secure_write_text
 
@@ -39,6 +39,9 @@ class Worksheet:
     follows: Optional[int] = None
     #: Positions, from 1, of the wrong answers; None until the sheet is marked.
     wrong: Optional[list[int]] = field(default=None)
+    #: The questions and answers as they were printed. A later version of the
+    #: app may word or number them differently, but the paper stays as it is.
+    printed: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _in_order(names: Iterable[str]) -> list[str]:
@@ -60,15 +63,20 @@ def _in_order(names: Iterable[str]) -> list[str]:
     return sorted(names, key=place)
 
 
+def _same(question) -> tuple[str, str]:
+    """Equal for two questions that only have their options in another order."""
+    answer = dict(question.options).get(question.answer, question.answer)
+    return question.prompt, answer
+
+
 def _new(kind: str, printed: set[tuple], rng: random.Random) -> Optional[str]:
     """A question of type *kind* that is not on the sheet yet."""
     from openjarvis.practice.questions import new_question
 
-    for _ in range(30):
+    for _ in range(60):
         question = new_question(kind, rng)
-        text = (question.prompt, question.options)
-        if text not in printed:
-            printed.add(text)
+        if _same(question) not in printed:
+            printed.add(_same(question))
             return question.name
     return None  # this type has few versions, and all are used
 
@@ -110,16 +118,27 @@ def choose(
     return _in_order(names)
 
 
-def choose_again(wrong: Iterable[str], rng: Optional[random.Random] = None) -> list:
-    """New numbers for each type of question among *wrong*."""
-    from openjarvis.practice.questions import kinds
+def choose_again(
+    wrong: Iterable[str],
+    seen: Iterable[str] = (),
+    rng: Optional[random.Random] = None,
+) -> list[str]:
+    """New numbers for each type of question among *wrong*.
+
+    None of them is among *seen*, unless a type has no other versions.
+    """
+    from openjarvis.practice.questions import kinds, load
 
     rng = rng or random.Random()
     types = sorted({name.partition(".")[0] for name in wrong} & set(kinds()))
     each = max(1, min(FOLLOW_UP_EACH, MOST_QUESTIONS // max(1, len(types))))
-    printed: set[tuple] = set()
-    found = [_new(kind, printed, rng) for kind in types for _ in range(each)]
-    return _in_order(name for name in found if name)
+    earlier = {_same(question) for question in map(load, seen) if question}
+    again: set[tuple] = set()
+    names: list[str] = []
+    for kind in types:
+        found = [_new(kind, earlier, rng) for _ in range(each)]
+        names += [name for name in found if name] or [_new(kind, again, rng) or ""]
+    return _in_order(name for name in names if name)
 
 
 class Worksheets:
@@ -156,6 +175,7 @@ class Worksheets:
         topics: Iterable[str],
         level: str = "",
         follows: Optional[int] = None,
+        printed: Iterable[dict[str, Any]] = (),
     ) -> Worksheet:
         with _LOCK:
             last, sheets = self._read()
@@ -166,6 +186,7 @@ class Worksheets:
                 questions=questions,
                 level=level,
                 follows=follows,
+                printed=list(printed),
             )
             self._write(last + 1, [*sheets, sheet])
         return sheet

@@ -70,7 +70,11 @@ export function WorksheetsPage() {
             Choose chapters to get a question paper for the student and an answer key with worked
             steps for you, to print or save as PDF. They are made on this computer; nothing goes to
             Google. Each chapter has 2 to 4 types of question, so a long worksheet on one chapter
-            repeats them with new numbers.
+            repeats them with new numbers. They suit Class 11&ndash;12 and easier JEE Main.
+          </p>
+          <p className="text-sm mt-2" style={SOFT}>
+            Another chapter, Class 10, Hindi, or questions from your own book? Ask Jarvis in Chat or
+            Talk for a worksheet, then press Save under the answer.
           </p>
         </header>
 

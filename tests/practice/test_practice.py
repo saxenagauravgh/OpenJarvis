@@ -6,11 +6,13 @@ import random
 import re
 import stat
 from datetime import date, timedelta
+from fractions import Fraction
 
 import pytest
 
 pytest.importorskip("sympy")
 
+from openjarvis.evals.datasets import tutor_param  # noqa: E402
 from openjarvis.practice import questions  # noqa: E402
 from openjarvis.practice.marking import mark  # noqa: E402
 from openjarvis.practice.store import GAPS, HINT, STEPS, PracticeStore  # noqa: E402
@@ -80,7 +82,7 @@ def test_the_least_asked_type_comes_next_and_not_the_last_one():
 ANGLE = _find("p_snell", lambda q: q.answer == "22.08")
 CHANCE = _find("m_balls", lambda q: q.answer == "0.2692")
 SMALL = _find("c_kp", lambda q: float(q.answer) < 0.1)
-COUNT = _find("c_isomers", lambda q: q.answer == "35")
+COUNT = _find("c_isomers", lambda q: q.answer == "9")
 
 
 @pytest.mark.parametrize(
@@ -97,7 +99,7 @@ COUNT = _find("c_isomers", lambda q: q.answer == "35")
         (SMALL, f"{float(SMALL.answer):.3e}"),
         (SMALL, f"{float(SMALL.answer) * 1000:.4g} x 10^-3"),
         (SMALL, f"{float(SMALL.answer) * 1000:.4g} × 10⁻³"),
-        (COUNT, "35 isomers"),
+        (COUNT, "9 isomers"),
     ],
 )
 def test_right_answers_in_other_forms(question, given):
@@ -115,7 +117,7 @@ def test_right_answers_in_other_forms(question, given):
         (ANGLE, "70", "Not quite"),
         (CHANCE, "0.3", "Not quite"),
         (CHANCE, "0", "Not quite"),
-        (COUNT, "34", "Very close"),
+        (_find("m_sumk", lambda q: q.answer == "70"), "69", "Very close"),
     ],
 )
 def test_a_wrong_answer_says_what_kind_of_slip(question, given, message):
@@ -224,3 +226,35 @@ def test_the_record_is_private_and_survives_a_restart(tmp_path):
     with PracticeStore(path) as again:
         assert again.last_kind() == "p_proj" and again.asked() == {"p_proj": 1}
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        (Fraction(5, 32), "0.1563"),
+        (0.15625, "0.1563"),
+        (0.0000707107, "0.00007071"),
+        (13840.2, "13840"),
+        (-2.5, "-2.5"),
+        (9.99996, "10"),
+        (20, "20"),
+        (0, "0"),
+        (5.9e-126, "0"),
+    ],
+)
+def test_numbers_are_rounded_as_at_school(value, shown):
+    assert tutor_param._fmt(value) == shown
+
+
+def test_fuels_give_as_much_heat_as_real_ones():
+    for seed in range(200):
+        steps = " ".join(questions.load(f"c_bomb.{seed}").steps)
+        prompt = questions.load(f"c_bomb.{seed}").prompt
+        grams = float(re.search(r"Burning ([\d.]+) g", prompt).group(1))
+        heat = float(re.search(r"= ([\d.]+)\$ kJ", steps).group(1))
+        assert 15 <= heat / grams <= 56
+
+
+def test_formulae_leave_out_nothing_but_the_zero():
+    assert questions.pretty("x + 3y + 0 = 0", "") == "x + 3y = 0"
+    assert questions.pretty("x^2 - 3x + 0 < 0", "") == "x² - 3x < 0"

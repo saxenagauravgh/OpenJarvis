@@ -67,17 +67,19 @@ def _line(sheet) -> dict[str, Any]:
     }
 
 
-def _whole(sheet) -> dict[str, Any]:
+def _printed(names: list[str]) -> list[dict[str, Any]]:
     from openjarvis.practice.questions import load
     from openjarvis.server.practice_routes import _shown, _worked
 
-    questions = []
-    for number, name in enumerate(sheet.questions, 1):
-        question = load(name)
-        if question is not None:  # a type that a later version no longer has
-            questions.append(
-                {"number": number, **_shown(question), **_worked(question)}
-            )
+    return [
+        {"number": number, **_shown(question), **_worked(question)}
+        for number, question in enumerate(map(load, names), 1)
+        if question is not None  # a type that a later version no longer has
+    ]
+
+
+def _whole(sheet) -> dict[str, Any]:
+    questions = sheet.printed or _printed(sheet.questions)
     return {**_line(sheet), "questions": questions}
 
 
@@ -100,7 +102,13 @@ def make(body: NewSheet) -> dict[str, Any]:
         )
     used = {kinds()[name.partition(".")[0]].topic for name in names}
     topics = [topic for topic in CHAPTERS if topic in used]
-    sheet = _sheets().add(names, date.today(), topics=topics, level=body.level)
+    sheet = _sheets().add(
+        names,
+        date.today(),
+        topics=topics,
+        level=body.level,
+        printed=_printed(names),
+    )
     return _whole(sheet)
 
 
@@ -128,14 +136,23 @@ def follow_up(number: int) -> dict[str, Any]:
 
     sheets = _sheets()
     sheet = _found(sheets.get(number))
-    names = choose_again(sheet.questions[n - 1] for n in sheet.wrong or [])
+    wrong = [sheet.questions[n - 1] for n in sheet.wrong or []]
+    names = choose_again(wrong, sheet.questions)
     if not names:
         raise HTTPException(
             status_code=409, detail="First mark which answers were wrong."
         )
     used = {kinds()[name.partition(".")[0]].topic for name in names}
     topics = [topic for topic in CHAPTERS if topic in used]
-    return _whole(sheets.add(names, date.today(), topics=topics, follows=number))
+    return _whole(
+        sheets.add(
+            names,
+            date.today(),
+            topics=topics,
+            follows=number,
+            printed=_printed(names),
+        )
+    )
 
 
 @router.delete("/{number}")
