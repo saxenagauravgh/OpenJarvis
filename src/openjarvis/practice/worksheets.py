@@ -23,6 +23,12 @@ MOST_QUESTIONS = 40
 FOLLOW_UP_EACH = 3
 #: The oldest sheets beyond this many are dropped.
 KEPT = 200
+#: Only the newest answers to each type of question count: they show how it goes now.
+NEWEST_ANSWERS = 3
+#: Fewer answers in a chapter say little about it.
+FEWEST_ANSWERS = 3
+WEAK_SHARE = 0.6
+MOST_WEAK = 3
 
 _LOCK = threading.Lock()
 
@@ -42,6 +48,48 @@ class Worksheet:
     #: The questions and answers as they were printed. A later version of the
     #: app may word or number them differently, but the paper stays as it is.
     printed: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class WeakChapter:
+    """A chapter that goes badly on the marked worksheets."""
+
+    topic: str
+    right: int = 0
+    answered: int = 0
+    #: Names of the questions that went wrong, the newest first.
+    wrong: list[str] = field(default_factory=list)
+
+
+def weak_chapters(sheets: Iterable[Worksheet]) -> list[WeakChapter]:
+    """What to teach next, the weakest first. *sheets* has the newest first."""
+    from openjarvis.practice.questions import kinds
+
+    known = kinds()
+    counted: Counter[str] = Counter()
+    chapters: dict[str, WeakChapter] = {}
+    for sheet in sheets:
+        if sheet.wrong is None:
+            continue
+        for number, name in enumerate(sheet.questions, 1):
+            kind = known.get(name.partition(".")[0])
+            if kind is None or counted[kind.name] == NEWEST_ANSWERS:
+                continue
+            counted[kind.name] += 1
+            chapter = chapters.setdefault(kind.topic, WeakChapter(kind.topic))
+            chapter.answered += 1
+            if number in sheet.wrong:
+                chapter.wrong.append(name)
+            else:
+                chapter.right += 1
+    weak = [
+        chapter
+        for chapter in chapters.values()
+        if chapter.answered >= FEWEST_ANSWERS
+        and chapter.right / chapter.answered < WEAK_SHARE
+    ]
+    weak.sort(key=lambda chapter: chapter.right / chapter.answered)
+    return weak[:MOST_WEAK]
 
 
 def _in_order(names: Iterable[str]) -> list[str]:
@@ -132,7 +180,8 @@ def choose_again(
     rng = rng or random.Random()
     types = sorted({name.partition(".")[0] for name in wrong} & set(kinds()))
     each = max(1, min(FOLLOW_UP_EACH, MOST_QUESTIONS // max(1, len(types))))
-    earlier = {_same(question) for question in map(load, seen) if question}
+    alike = [name for name in seen if name.partition(".")[0] in types]
+    earlier = {_same(question) for question in map(load, alike) if question}
     again: set[tuple] = set()
     names: list[str] = []
     for kind in types:
@@ -212,8 +261,10 @@ class Worksheets:
 
 __all__ = [
     "MOST_QUESTIONS",
+    "WeakChapter",
     "Worksheet",
     "Worksheets",
     "choose",
     "choose_again",
+    "weak_chapters",
 ]

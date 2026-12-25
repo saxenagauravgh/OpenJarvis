@@ -151,6 +151,67 @@ def test_a_follow_up_never_grows_beyond_one_sheet():
         assert len(wrong) <= len(again) <= worksheets.MOST_QUESTIONS
 
 
+def _weak(client):
+    return client.get(URL).json()["weak"]
+
+
+def test_marked_sheets_show_what_to_teach_next(client):
+    sheet = _post(client, topics=["kinematics", "optics"], count=8)
+    assert not _weak(client)  # not marked yet
+    optics = [q["number"] for q in sheet["questions"] if q["topic"] == "optics"]
+    _post(client, "/1/marks", wrong=optics[:3])
+    (weak,) = _weak(client)
+    first_wrong = sheet["questions"][optics[0] - 1]
+    assert weak == {
+        "topic": "optics",
+        "chapter": "Ray and wave optics",
+        "right": 1,
+        "answered": 4,
+        "example": first_wrong["prompt"],
+    }
+
+
+def test_a_chapter_that_goes_well_now_is_no_longer_weak(client):
+    first = _post(client, topics=["optics"], count=4)
+    _post(client, "/1/marks", wrong=[1, 2, 3, 4])
+    second = _post(client, "/weak")
+    assert second["follows"] is None and second["title"] == "Ray and wave optics"
+    assert {q["type"] for q in second["questions"]} == {
+        q["type"] for q in first["questions"]
+    }
+    prompts = [{q["prompt"] for q in sheet["questions"]} for sheet in (first, second)]
+    assert not prompts[0] & prompts[1]
+    # Until the new sheet comes back, the chapter stays on the list.
+    assert _weak(client)
+    _post(client, "/2/marks", wrong=[])
+    assert not _weak(client)
+    assert client.post(f"{URL}/weak").status_code == 409
+
+
+def test_a_few_answers_say_little_about_a_chapter(client):
+    _post(client, topics=["optics"], count=2)
+    _post(client, "/1/marks", wrong=[1, 2])
+    assert not _weak(client)
+
+
+def test_the_weakest_chapters_come_first_and_only_a_few():
+    def sheet(topic, wrong):
+        names = worksheets.choose([topic], "", 4, random.Random(6))
+        return worksheets.Worksheet(1, "2026-12-26", [topic], names, wrong=wrong)
+
+    sheets = [
+        sheet("optics", [1, 2]),
+        sheet("vectors", [1, 2, 3, 4]),
+        sheet("kinematics", [1, 2, 3]),
+        sheet("integrals", [1, 3, 4]),
+        sheet("probability", []),
+    ]
+    sheets[0].questions.append("a_type_of_an_older_version.1")
+    weak = worksheets.weak_chapters(sheets)
+    assert [w.topic for w in weak] == ["vectors", "kinematics", "integrals"]
+    assert [w.right for w in weak] == [0, 1, 1]
+
+
 def test_marks_must_fit_the_sheet(client):
     _post(client, topics=["optics"], count=3)
     assert client.post(f"{URL}/1/marks", json={"wrong": [4]}).status_code == 422

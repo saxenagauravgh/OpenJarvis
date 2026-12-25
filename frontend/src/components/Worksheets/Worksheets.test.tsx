@@ -3,10 +3,18 @@ import { expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/api', () => ({ apiFetch: vi.fn() }));
 import type { PracticeChapter } from '../../lib/practice';
-import { byChapter, score, type Worksheet, type WorksheetQuestion } from '../../lib/worksheets';
+import {
+  byChapter,
+  howToTeach,
+  score,
+  type WeakChapter,
+  type Worksheet,
+  type WorksheetQuestion,
+} from '../../lib/worksheets';
 import { ChapterPicker } from './ChapterPicker';
 import { Marking } from './Marking';
 import { AnswerKey, QuestionPaper } from './Paper';
+import { TeachNext } from './TeachNext';
 
 const nothing = () => {};
 const question = (number: number, more: Partial<WorksheetQuestion> = {}): WorksheetQuestion => ({
@@ -112,4 +120,31 @@ it('greys out a chapter that has nothing at the chosen level', () => {
   );
   expect(html.match(/checked=""/g)).toHaveLength(1);
   expect(html.match(/None at this level/g)).toHaveLength(1);
+});
+
+const WEAK: WeakChapter = {
+  topic: 'optics',
+  chapter: 'Ray and wave optics',
+  right: 1,
+  answered: 4,
+  example: 'Find the image.',
+};
+const teachNext = (weak: WeakChapter[]) =>
+  renderToStaticMarkup(
+    <TeachNext weak={weak} busy={false} onWorksheet={nothing} onAsk={nothing} />,
+  );
+
+it('says what to teach next only when something is weak', () => {
+  expect(teachNext([])).toBe('');
+  const html = teachNext([WEAK]);
+  for (const text of ['Ray and wave optics', '1 of 4 right', 'Went wrong: Find the image.']) {
+    expect(html).toContain(text);
+  }
+});
+
+it('asks Jarvis about the chapter without the marks', () => {
+  const asked = howToTeach(WEAK);
+  expect(asked).toContain('Ray and wave optics');
+  expect(asked).toContain('Find the image.');
+  expect(asked).not.toMatch(/1 of 4|right|marks/);
 });

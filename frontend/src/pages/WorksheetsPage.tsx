@@ -2,12 +2,18 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Trash2 } from 'lucide-react';
 import { ChapterPicker } from '../components/Worksheets/ChapterPicker';
+import { TeachNext } from '../components/Worksheets/TeachNext';
 import { usePractice } from '../lib/practice';
+import { useAppStore } from '../lib/store';
 import {
+  howToTeach,
   listWorksheets,
+  makeWeakWorksheet,
   makeWorksheet,
   removeWorksheet,
   score,
+  type WeakChapter,
+  type Worksheet,
   type WorksheetLine,
 } from '../lib/worksheets';
 
@@ -31,11 +37,13 @@ export function WorksheetsPage() {
   const [level, setLevel] = useState('');
   const [count, setCount] = useState(10);
   const [earlier, setEarlier] = useState<WorksheetLine[]>([]);
+  const [weak, setWeak] = useState<WeakChapter[]>([]);
   /** Asked once more, as the answer key of a printed paper goes with it. */
   const [removing, setRemoving] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const navigate = useNavigate();
+  const setComposerDraft = useAppStore((state) => state.setComposerDraft);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -49,9 +57,17 @@ export function WorksheetsPage() {
     }
   };
 
+  const refresh = async () => {
+    const found = await listWorksheets();
+    setEarlier(found.worksheets);
+    setWeak(found.weak);
+  };
+  const open = (making: Promise<Worksheet>) =>
+    void run(async () => navigate(`/worksheets/${(await making).number}`));
+
   useEffect(() => {
     void loadChapters();
-    void run(async () => setEarlier(await listWorksheets()));
+    void run(refresh);
   }, [loadChapters]);
 
   // Chapters without questions of this level stay ticked, but do not count.
@@ -83,6 +99,16 @@ export function WorksheetsPage() {
             {error || loadError}
           </p>
         )}
+
+        <TeachNext
+          weak={weak}
+          busy={busy}
+          onWorksheet={() => open(makeWeakWorksheet())}
+          onAsk={(chapter) => {
+            setComposerDraft(howToTeach(chapter));
+            navigate('/');
+          }}
+        />
 
         {chapters && (
           <>
@@ -125,12 +151,7 @@ export function WorksheetsPage() {
                 className="ml-auto px-4 py-2 rounded-lg font-medium cursor-pointer disabled:opacity-50 disabled:cursor-default"
                 style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)' }}
                 disabled={busy || !topics.length}
-                onClick={() =>
-                  void run(async () => {
-                    const { number } = await makeWorksheet(topics, level, count);
-                    navigate(`/worksheets/${number}`);
-                  })
-                }
+                onClick={() => open(makeWorksheet(topics, level, count))}
               >
                 {topics.length ? 'Make the worksheet' : 'Choose a chapter first'}
               </button>
@@ -176,7 +197,7 @@ export function WorksheetsPage() {
                       removing === sheet.number
                         ? void run(async () => {
                             await removeWorksheet(sheet.number);
-                            setEarlier(await listWorksheets());
+                            await refresh();
                           })
                         : setRemoving(sheet.number)
                     }

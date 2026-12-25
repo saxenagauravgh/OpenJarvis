@@ -27,6 +27,16 @@ export interface Worksheet extends WorksheetLine {
   questions: WorksheetQuestion[];
 }
 
+/** A chapter that goes badly on the marked worksheets. */
+export interface WeakChapter {
+  topic: string;
+  chapter: string;
+  right: number;
+  answered: number;
+  /** The newest question that went wrong. */
+  example: string;
+}
+
 const BASE = '/v1/worksheets';
 
 const send = async <T>(path: string, method = 'GET', body?: object): Promise<T> =>
@@ -40,8 +50,9 @@ const send = async <T>(path: string, method = 'GET', body?: object): Promise<T> 
     }),
   );
 
-export const listWorksheets = async (): Promise<WorksheetLine[]> =>
-  (await send<{ worksheets: WorksheetLine[] }>('')).worksheets;
+/** The earlier worksheets, and what to teach next, the weakest chapter first. */
+export const listWorksheets = () =>
+  send<{ worksheets: WorksheetLine[]; weak: WeakChapter[] }>('');
 
 export const makeWorksheet = (topics: string[], level: string, count: number) =>
   send<Worksheet>('', 'POST', { topics, level, count });
@@ -53,6 +64,14 @@ export const markWorksheet = (number: number, wrong: number[]) =>
 
 export const makeFollowUp = (number: number) =>
   send<Worksheet>(`/${number}/follow-up`, 'POST');
+
+/** A worksheet on what went wrong in the weak chapters. */
+export const makeWeakWorksheet = () => send<Worksheet>('/weak', 'POST');
+
+/** A question for Jarvis. It names the chapter and one question, never the marks. */
+export const howToTeach = ({ chapter, example }: WeakChapter): string =>
+  `How should I teach "${chapter}" to a student who finds it hard? Give the key ideas in a good ` +
+  `order, the usual mistakes, and the full solution of this question:\n\n${example}`;
 
 export const removeWorksheet = (number: number) =>
   send<{ removed: boolean }>(`/${number}`, 'DELETE');

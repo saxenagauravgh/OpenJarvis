@@ -15,6 +15,9 @@ from pydantic import BaseModel, Field
 from openjarvis.core.config import get_config_dir
 from openjarvis.server.origin import require_trusted_origin
 
+#: A new sheet has no question of this many sheets before it.
+RECENT = 50
+
 router = APIRouter(
     prefix="/v1/worksheets",
     tags=["worksheets"],
@@ -83,14 +86,43 @@ def _whole(sheet) -> dict[str, Any]:
     return {**_line(sheet), "questions": questions}
 
 
+def _add(sheets, names: list[str], **more) -> dict[str, Any]:
+    from openjarvis.practice.questions import CHAPTERS, kinds
+
+    used = {kinds()[name.partition(".")[0]].topic for name in names}
+    topics = [topic for topic in CHAPTERS if topic in used]
+    sheet = sheets.add(
+        names, date.today(), topics=topics, printed=_printed(names), **more
+    )
+    return _whole(sheet)
+
+
+def _weak(chapter) -> dict[str, Any]:
+    from openjarvis.practice.questions import CHAPTERS, load
+
+    return {
+        "topic": chapter.topic,
+        "chapter": CHAPTERS[chapter.topic][0],
+        "right": chapter.right,
+        "answered": chapter.answered,
+        "example": load(chapter.wrong[0]).prompt,
+    }
+
+
 @router.get("")
 def all_sheets() -> dict[str, Any]:
-    return {"worksheets": [_line(sheet) for sheet in _sheets().all()]}
+    from openjarvis.practice.worksheets import weak_chapters
+
+    sheets = _sheets().all()
+    return {
+        "worksheets": [_line(sheet) for sheet in sheets],
+        "weak": [_weak(chapter) for chapter in weak_chapters(sheets)],
+    }
 
 
 @router.post("")
 def make(body: NewSheet) -> dict[str, Any]:
-    from openjarvis.practice.questions import CHAPTERS, kinds
+    from openjarvis.practice.questions import CHAPTERS
     from openjarvis.practice.worksheets import choose
 
     names = choose({t for t in body.topics if t in CHAPTERS}, body.level, body.count)
@@ -100,16 +132,23 @@ def make(body: NewSheet) -> dict[str, Any]:
             detail="These chapters have no questions of this level. "
             "Choose another level or more chapters.",
         )
-    used = {kinds()[name.partition(".")[0]].topic for name in names}
-    topics = [topic for topic in CHAPTERS if topic in used]
-    sheet = _sheets().add(
-        names,
-        date.today(),
-        topics=topics,
-        level=body.level,
-        printed=_printed(names),
-    )
-    return _whole(sheet)
+    return _add(_sheets(), names, level=body.level)
+
+
+@router.post("/weak")
+def weak_points() -> dict[str, Any]:
+    """A new sheet on what went wrong in the weak chapters, from all sheets."""
+    from openjarvis.practice.worksheets import choose_again, weak_chapters
+
+    sheets = _sheets()
+    done = sheets.all()
+    wrong = [name for chapter in weak_chapters(done) for name in chapter.wrong]
+    # Looking through the newest sheets is enough, and quick.
+    seen = [name for sheet in done[:RECENT] for name in sheet.questions]
+    names = choose_again(wrong, seen)
+    if not names:
+        raise HTTPException(status_code=409, detail="There is nothing weak right now.")
+    return _add(sheets, names)
 
 
 @router.get("/{number}")
@@ -131,7 +170,6 @@ def marks(number: int, body: Marks) -> dict[str, Any]:
 @router.post("/{number}/follow-up")
 def follow_up(number: int) -> dict[str, Any]:
     """A new sheet with the types of question that went wrong on this one."""
-    from openjarvis.practice.questions import CHAPTERS, kinds
     from openjarvis.practice.worksheets import choose_again
 
     sheets = _sheets()
@@ -142,17 +180,7 @@ def follow_up(number: int) -> dict[str, Any]:
         raise HTTPException(
             status_code=409, detail="First mark which answers were wrong."
         )
-    used = {kinds()[name.partition(".")[0]].topic for name in names}
-    topics = [topic for topic in CHAPTERS if topic in used]
-    return _whole(
-        sheets.add(
-            names,
-            date.today(),
-            topics=topics,
-            follows=number,
-            printed=_printed(names),
-        )
-    )
+    return _add(sheets, names, follows=number)
 
 
 @router.delete("/{number}")
