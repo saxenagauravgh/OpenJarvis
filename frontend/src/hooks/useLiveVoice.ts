@@ -13,6 +13,7 @@ export function useLiveVoice() {
     () => ({
       isActive: () => talkRef.current !== null,
       sendText: (text: string) => talkRef.current?.sendText(text) ?? false,
+      sendFiles: (ids: string[]) => talkRef.current?.sendFiles(ids) ?? false,
       flush: () => talkRef.current?.flush(),
       stop: () => talkRef.current?.stop(),
     }),

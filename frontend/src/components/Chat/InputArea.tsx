@@ -219,8 +219,8 @@ export function InputArea() {
     const typed = (spokenText ?? input).trim();
     // During a live session, typed messages are part of that conversation.
     if (live.isActive()) {
-      if (attachedCount > 0) {
-        toast.warning('Files need the normal chat. Stop Talk to send them.');
+      if (isUploading()) {
+        toast('Wait for the upload to finish, then send.');
       } else if (typed.length > MAX_LIVE_TEXT_CHARS) {
         toast.warning('That is too long to send during Talk. Stop Talk to send it.');
       } else if (typed) {
@@ -549,6 +549,17 @@ export function InputArea() {
   ]);
 
   // ── Conversation mode: listen → send → speak → listen again ──────────
+  // A file attached during Talk goes to the live session as soon as it is ready,
+  // so you can simply speak about it.
+  const livePhase = live.status?.phase;
+  useEffect(() => {
+    if (!liveActive || !hasUploaded) return;
+    const ids = attachments.flatMap((item) => (item.file ? [item.file.id] : []));
+    if (!ids.length || !live.sendFiles(ids)) return;
+    takeUploaded();
+    toast('Jarvis has your file. Ask about it by voice.');
+  }, [liveActive, livePhase, hasUploaded, attachments, live, takeUploaded]);
+
   const sendRef = useRef(sendMessage);
   useEffect(() => {
     sendRef.current = sendMessage;

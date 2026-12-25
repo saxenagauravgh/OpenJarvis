@@ -307,6 +307,15 @@ describe('a live session', () => {
     expect(store.getState().streamState.isStreaming).toBe(false);
   });
 
+  it('tells the session about files attached in the chat', async () => {
+    const { talk, socket } = await begin();
+    expect(talk.sendFiles(['abcdef123456'])).toBe(false);
+    socket().ready();
+    expect(talk.sendFiles([])).toBe(false);
+    expect(talk.sendFiles(['abcdef123456'])).toBe(true);
+    expect(last(socket().sent)).toEqual({ type: 'attach', ids: ['abcdef123456'] });
+  });
+
   it('keeps a silenced reply silent until the next one', async () => {
     const { talk, socket } = await begin();
     socket().ready();
