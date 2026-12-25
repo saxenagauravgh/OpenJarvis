@@ -19,6 +19,7 @@ from openjarvis.selfimprove.gate_dir import GateConfigError
 from openjarvis.selfimprove.ledger import BudgetExceeded
 from openjarvis.selfimprove.propose import DEFAULT_MODEL as DEFAULT_PROPOSER
 from openjarvis.selfimprove.session import SessionStore, render_for_human
+from openjarvis.selfimprove.test_writer import DEFAULT_WRITER_MODEL
 
 EXIT_BUDGET = 2
 EXIT_CONFIG = 3
@@ -224,9 +225,7 @@ def _run_cycle(repo: Path, model: str, max_targets: int):
 
 @self_improve.command("tests-cycle")
 @click.option("--repo", type=click.Path(file_okay=False, path_type=Path), default=None)
-@click.option(
-    "--writer-model", default="nvidia/nemotron-3-ultra-550b-a55b", show_default=True
-)
+@click.option("--writer-model", default=DEFAULT_WRITER_MODEL, show_default=True)
 @click.option("--max-targets", type=int, default=2, show_default=True)
 def tests_cycle_cmd(repo: Optional[Path], writer_model: str, max_targets: int) -> None:
     """Run one cycle now: Jarvis writes tests for untested code.
@@ -249,9 +248,7 @@ def tests_cycle_cmd(repo: Optional[Path], writer_model: str, max_targets: int) -
 
 @self_improve.command("nightly")
 @click.option("--repo", type=click.Path(file_okay=False, path_type=Path), required=True)
-@click.option(
-    "--writer-model", default="nvidia/nemotron-3-ultra-550b-a55b", show_default=True
-)
+@click.option("--writer-model", default=DEFAULT_WRITER_MODEL, show_default=True)
 @click.option("--no-idle-check", is_flag=True, help="Run even if the Mac is in use.")
 def nightly_cmd(repo: Path, writer_model: str, no_idle_check: bool) -> None:
     """Used by the schedule: safety checks, then one tests cycle a day."""

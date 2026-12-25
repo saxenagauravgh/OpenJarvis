@@ -39,6 +39,7 @@ from openjarvis.selfimprove.test_writer import (
     Ask,
     ModelReply,
     Target,
+    WriterUnavailable,
     build_prompt,
     extract_python,
     pick_targets,
@@ -163,7 +164,9 @@ class _Cycle:
     free_writer: bool
     report: CycleReport
 
-    def call_model(self, target: Target, tag: str, feedback: Optional[str]):
+    def call_model(
+        self, target: Target, tag: str, feedback: Optional[str], previous: str = ""
+    ):
         """One paid call, within both budgets: ``(reply, cost)``."""
         est = 0.0 if self.free_writer else EST_CALL_USD
         if self.report.spent_usd + est > self.per_cycle_usd + 1e-9:
@@ -172,7 +175,7 @@ class _Cycle:
             self.ledger.check(est)
         except BudgetExceeded as exc:
             raise _BudgetReached(str(exc)) from None
-        prompt = build_prompt(target, feedback)
+        prompt = build_prompt(target, feedback, previous)
         self._note(f"{tag}.prompt.txt", prompt)
         reply: ModelReply = self.ask(prompt)
         p_in, p_out = _price()
@@ -196,17 +199,21 @@ class _Cycle:
     def write_tests(self, target: Target, attempts: int) -> bool:
         """Ask for tests of one module until they are accepted, or give up."""
         feedback: Optional[str] = None
-        suspect = ""
+        suspect = previous = ""
         for n in range(1, max(1, attempts) + 1):
             tag = f"{target.module}.try{n}"
-            reply, usd = self.call_model(target, tag, feedback)
+            reply, usd = self.call_model(target, tag, feedback, previous)
             code = extract_python(reply.text)
             if code is None:
-                self.report.attempts.append(
-                    Attempt(target.module, n, "no single python block", usd=usd)
-                )
+                problem = "the reply was too long and was cut off"
+                if not reply.cut_off:
+                    problem = "no single python block"
+                self.report.attempts.append(Attempt(target.module, n, problem, usd=usd))
                 feedback = "Reply with exactly one ```python fenced block."
+                if reply.cut_off:
+                    feedback += " Be brief: the last reply was too long."
                 continue
+            previous = code
             result = self.gate(
                 self.repo,
                 test_rel=target.test_rel,
@@ -316,7 +323,7 @@ def run_test_cycle(
                     memory.accepted(target.module)
                 else:
                     memory.rejected(target.module, target.source)
-            except (_BudgetReached, SandboxLeak):
+            except (_BudgetReached, SandboxLeak, WriterUnavailable):
                 raise
             except Exception as exc:  # noqa: BLE001 - the next module may work
                 errors.append(f"{target.module}: {_words(exc)}")
@@ -324,7 +331,7 @@ def run_test_cycle(
             report.error = "; ".join(errors)
     except _BudgetReached as exc:
         report.stopped_reason = str(exc)
-    except SandboxLeak as exc:
+    except (SandboxLeak, WriterUnavailable) as exc:
         report.error = str(exc)
     except Exception as exc:  # noqa: BLE001 - reported to the owner, never raised at 3 a.m.
         report.error = _words(exc)

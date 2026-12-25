@@ -33,7 +33,10 @@ DEFAULT_FREE_MODULES: tuple[str, ...] = (
 MAX_SOURCE_CHARS = 14_000
 
 NVIDIA_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
-DEFAULT_WRITER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+#: The strongest Nemotron that an ordinary (free) NVIDIA key may use.
+DEFAULT_WRITER_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+#: These models think first, and the thinking counts as part of the reply.
+MAX_REPLY_TOKENS = 16_000
 
 _FENCE = re.compile(r"^```(?:python|py)[ \t]*\r?\n(.*?)^```[ \t]*\r?$", re.M | re.S)
 
@@ -140,7 +143,9 @@ rejects it):
 """
 
 
-def build_prompt(target: Target, feedback: Optional[str] = None) -> str:
+def build_prompt(
+    target: Target, feedback: Optional[str] = None, previous: str = ""
+) -> str:
     stdlib = ", ".join(sorted(m for m in SAFE_STDLIB if m != "__future__"))
     test_name = target.test_rel.rsplit("/", 1)[-1]
     parts = [
@@ -153,6 +158,8 @@ def build_prompt(target: Target, feedback: Optional[str] = None) -> str:
         target.source,
         "MODULE_SOURCE>>>",
     ]
+    if previous:
+        parts += ["Your previous attempt:", "<<<PREVIOUS", previous, "PREVIOUS>>>"]
     if feedback:
         parts += [
             "Your previous attempt was rejected for these reasons; fix them:",
@@ -180,9 +187,14 @@ class ModelReply:
     completion_tokens: int = 0
     model: str = ""
     free: bool = False  # a local model: nothing is charged
+    cut_off: bool = False  # the reply reached the length limit
 
 
 Ask = Callable[[str], ModelReply]
+
+
+class WriterUnavailable(RuntimeError):
+    """The key or the model does not work: no other module will do better."""
 
 
 def nvidia_ask(
@@ -202,11 +214,17 @@ def nvidia_ask(
                 "model": model,
                 "messages": [{"role": "user", "content": prompt}],
                 "temperature": 0.2,
-                "max_tokens": 6000,
+                "max_tokens": MAX_REPLY_TOKENS,
                 "stream": False,
             },
             timeout=timeout,
         )
+        if resp.status_code in (401, 403, 404):
+            raise WriterUnavailable(
+                f"this NVIDIA key cannot use the model {model} "
+                f"(HTTP {resp.status_code}); check the key in proposer.env or "
+                "choose another model with --writer-model"
+            )
         if resp.status_code != 200:
             # Never echo headers; the body of an error is safe to summarise.
             raise RuntimeError(
@@ -222,6 +240,7 @@ def nvidia_ask(
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             completion_tokens=int(usage.get("completion_tokens") or 0),
             model=str(data.get("model") or model),
+            cut_off=choice.get("finish_reason") == "length",
         )
 
     return ask

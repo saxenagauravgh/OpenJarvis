@@ -298,3 +298,42 @@ def test_a_test_that_disagrees_with_the_code_is_kept_for_the_owner(repo, ledger)
     kept = note.partition("see ")[2]
     assert CODE in open(kept, encoding="utf-8").read()
     assert rep.empty and "Perhaps a bug" in rep.summary()
+
+
+def test_the_second_try_shows_the_writer_its_first_answer(repo, ledger):
+    ask = FakeAsk([block(CODE)] * 2)
+    cycle(repo, ask, ledger=ledger, modules=MODS[:1], gate=gate_rejecting)
+    assert "previous attempt" not in ask.prompts[0]
+    assert f"<<<PREVIOUS\n{CODE}" in ask.prompts[1]
+
+
+def test_a_reply_that_was_cut_off_says_so(repo, ledger):
+    def ask(prompt):
+        return ModelReply("```python\nimport", 10, 10, cut_off=True)
+
+    rep = cycle(repo, ask, ledger=ledger, modules=MODS[:1])
+    assert [a.verdict for a in rep.attempts] == [
+        "the reply was too long and was cut off"
+    ] * 2
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_a_key_that_cannot_use_the_model_stops_the_night(
+    repo, ledger, monkeypatch, status
+):
+    import httpx
+
+    from openjarvis.selfimprove.test_writer import nvidia_ask
+
+    calls = []
+
+    def post(url, **kwargs):
+        calls.append(url)
+        return httpx.Response(status, text="Not found for account 'secret-id'")
+
+    monkeypatch.setattr(httpx, "post", post)
+    ask = nvidia_ask("the-key", model="some/model")
+    rep = cycle(repo, ask, ledger=ledger, modules=MODS)
+    assert len(calls) == 1 and not rep.ok and rep.spent_usd == 0
+    assert "cannot use the model some/model" in rep.error
+    assert "secret-id" not in rep.error and "the-key" not in rep.error
