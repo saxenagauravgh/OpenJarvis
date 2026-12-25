@@ -331,6 +331,19 @@ def install_schedule(repo: Path, frozen: Path, *, minute: int = 0) -> Path:
     return path
 
 
+def schedule_state() -> str:
+    """Whether the schedule can start. The owner may have switched it off in
+    System Settings, which leaves its file in place."""
+    if not plist_path().exists():
+        return "not installed"
+    found = subprocess.run(
+        ["launchctl", "print", f"gui/{os.getuid()}/{LABEL}"], capture_output=True
+    )
+    if found.returncode == 0:
+        return "on"
+    return "switched off (System Settings > General > Login Items)"
+
+
 def remove_schedule() -> bool:
     uid = os.getuid()
     subprocess.run(["launchctl", "bootout", f"gui/{uid}/{LABEL}"], capture_output=True)

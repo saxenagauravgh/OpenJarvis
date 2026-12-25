@@ -56,7 +56,6 @@ def export_snapshot(repo: Path, dest: Optional[Path] = None, ref: str = "HEAD") 
     made_here = dest is None
     if made_here:
         dest = Path(tempfile.mkdtemp(prefix=SNAP_PREFIX))
-        os.chmod(dest, 0o700)
     else:
         dest = Path(dest)
         if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):

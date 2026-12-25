@@ -13,13 +13,13 @@ import math
 import re
 import threading
 import unicodedata
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Callable
 
 import sympy as sp
 
 from openjarvis.evals.datasets.tutor_param import TutorItem
+from openjarvis.security import safe_xml
 
 
 @dataclass(frozen=True)
@@ -516,8 +516,8 @@ def _svg_problem(src: str) -> str | None:
     if "javascript:" in low:
         return "javascript: url"
     try:
-        root = ET.fromstring(src.strip())
-    except ET.ParseError as exc:
+        root = safe_xml.fromstring(src.strip())
+    except safe_xml.ParseError as exc:
         return f"not well-formed XML ({exc})"
     strip = lambda tag: tag.rsplit("}", 1)[-1].lower()  # noqa: E731
     if strip(root.tag) != "svg":

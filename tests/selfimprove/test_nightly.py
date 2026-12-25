@@ -163,3 +163,19 @@ def test_the_schedule_skips_quietly_and_status_says_why(tmp_path, monkeypatch):
     assert "Tried 1 time(s)" in run(self_improve, ["status"]).output
     nt.record_outcome(True, "fine")
     assert run(self_improve, ["nightly", "--repo", "."]).output == ""
+
+
+def test_status_tells_when_the_schedule_was_switched_off(tmp_path, monkeypatch):
+    import subprocess
+
+    plist, codes = tmp_path / "job.plist", [113, 0]
+    monkeypatch.setattr(nt, "plist_path", lambda: plist)
+    monkeypatch.setattr(
+        nt.subprocess,
+        "run",
+        lambda args, **kw: subprocess.CompletedProcess(args, codes.pop(0)),
+    )
+    assert nt.schedule_state() == "not installed"
+    plist.write_text("x")
+    assert nt.schedule_state().startswith("switched off")
+    assert nt.schedule_state() == "on"

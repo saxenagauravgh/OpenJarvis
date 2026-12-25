@@ -22,11 +22,11 @@ import os
 import re
 import shutil
 import sys
-import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from openjarvis.security import safe_xml
 from openjarvis.selfimprove.auto_tests import check_test_source
 from openjarvis.selfimprove.mutate import make_mutants
 from openjarvis.selfimprove.sandbox import Sandbox, SandboxRun, canary_check
@@ -176,8 +176,8 @@ def _junit_counts(sbx: Sandbox) -> Optional[dict]:
     if path.is_symlink() or not path.is_file():
         return None
     try:
-        root = ET.fromstring(path.read_text(encoding="utf-8")[:2_000_000])
-    except (OSError, ET.ParseError):
+        root = safe_xml.fromstring(path.read_text(encoding="utf-8")[:2_000_000])
+    except (OSError, safe_xml.ParseError):
         return None
     suite = root if root.tag == "testsuite" else root.find("testsuite")
     if suite is None:

@@ -307,7 +307,7 @@ def status_cmd() -> None:
     from openjarvis.selfimprove.auto_branch import AUTO_BRANCH, auto_files
     from openjarvis.selfimprove.gate_dir import gate_dir
     from openjarvis.selfimprove.ledger import Ledger
-    from openjarvis.selfimprove.nightly import load_state, plist_path, stop_file
+    from openjarvis.selfimprove.nightly import load_state, schedule_state, stop_file
 
     st = load_state()
     led = Ledger()
@@ -317,9 +317,7 @@ def status_cmd() -> None:
         f" ({st.get('consecutive_failures', 0)} failed and "
         f"{st.get('empty_in_a_row', 0)} brought nothing in a row)"
     )
-    click.echo(
-        f"Schedule:     {'installed' if plist_path().exists() else 'not installed'}"
-    )
+    click.echo(f"Schedule:     {schedule_state()}")
     click.echo(f"Budget:       ${led.spent():.2f} of ${led.cap:.2f} this month")
     click.echo(f"Last run:     {st.get('last_run', 'never')}")
     if st.get("skips_since_run"):

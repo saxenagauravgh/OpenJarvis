@@ -156,7 +156,6 @@ class Sandbox:
             raise SandboxUnavailable("sandbox-exec is not available on this Mac.")
         if self.tmp is None:
             self.tmp = Path(tempfile.mkdtemp(prefix=TMP_PREFIX)).resolve()
-            os.chmod(self.tmp, 0o700)
 
     # The interpreter lives under its prefix; the venv may be a symlink farm.
     def _read_paths(self) -> list[Path]:
