@@ -89,6 +89,7 @@ TUTOR_MAX_OUTPUT_TOKENS = 8192
 LOCAL_FALLBACK_MODEL = "qwen2.5:3b"
 # Longest wait for the next piece of a Gemini reply (thinking included).
 GEMINI_IDLE_TIMEOUT_SECONDS = 120.0
+KEY_CHECK_TIMEOUT_SECONDS = 20.0
 
 # Room for the multipart boundaries and fields around an uploaded file.
 _FORM_OVERHEAD_BYTES = 64 * 1024
@@ -99,11 +100,12 @@ _ZERO_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 _REASONS = {
     "no_key": "no Gemini API key is set up",
     "bad_key": "the Gemini API key was rejected",
-    "quota": "the usage limit was reached",
+    "quota": "too many questions were asked in a short time",
     "busy": "it is busy",
     "network": "it could not be reached",
     "internal": "it returned an error",
 }
+_KEY_ERRORS = ("no_key", "bad_key")
 # Another Gemini model cannot succeed after these.
 _SKIP_TO_LOCAL = ("no_key", "bad_key", "network")
 
@@ -592,7 +594,9 @@ async def _tutor_events(
                 code = "fallback_model"
                 notice = f"{switch_reason} Trying {candidate.model} instead."
             else:
-                code = "fallback_local"
+                # The app puts a "Fix key" button on this one.
+                needs_key = primary_error and primary_error.code in _KEY_ERRORS
+                code = "fallback_key" if needs_key else "fallback_local"
                 notice = (
                     f"Answering with the offline model {candidate.model} on this "
                     "computer. It is less accurate, so check the working carefully."
@@ -763,7 +767,8 @@ async def _tutor_events(
             if primary_error is None:
                 primary_error = info
             switch_reason = (
-                f"{candidate.model} could not answer because {_REASONS[info.code]}."
+                f"{candidate.model} could not answer because "
+                f"{info.reason or _REASONS[info.code]}."
             )
             index = next_index
             continue
@@ -894,6 +899,29 @@ async def upload_attachment(request: Request) -> dict[str, Any]:
         return stored.public()
     finally:
         await form.close()
+
+
+@router.post("/key-check", dependencies=[Depends(require_trusted_origin)])
+async def check_key() -> dict[str, Any]:
+    """Whether Google accepts the saved Gemini key. Uses none of its quota."""
+    client = None
+    try:
+        api_key = await asyncio.to_thread(google_common.load_api_key)
+        if not api_key:
+            raise google_common.MissingAPIKeyError("GEMINI_API_KEY not set")
+        client = google_common.create_client(api_key)
+        await asyncio.wait_for(
+            client.aio.models.get(model=google_common.GOOGLE_FALLBACK_MODEL),
+            KEY_CHECK_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:
+        info = google_common.classify_error(exc)
+        google_common.log_failure(logger, "The Gemini key check failed", exc)
+        return {"ok": False, "code": info.code, "message": info.message}
+    finally:
+        if client is not None:
+            await google_common.close_client(client)
+    return {"ok": True, "code": "", "message": ""}
 
 
 @router.post("/chat", dependencies=[Depends(require_trusted_origin)])

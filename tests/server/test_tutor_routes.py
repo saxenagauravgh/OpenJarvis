@@ -399,22 +399,26 @@ def test_no_fallback_after_the_first_delta(client, gemini, ollama):
 
 
 @pytest.mark.parametrize(
-    "failure,reason",
+    "failure,reason,code",
     [
-        (api_error(400, "API key not valid."), "rejected"),
-        (api_error(403), "rejected"),
-        (httpx.ConnectError(f"cannot reach {SECRET_DETAIL}"), "reached"),
+        (api_error(400, "API key not valid."), "rejected", "fallback_key"),
+        (api_error(403), "rejected", "fallback_key"),
+        (
+            httpx.ConnectError(f"cannot reach {SECRET_DETAIL}"),
+            "reached",
+            "fallback_local",
+        ),
     ],
 )
 def test_key_and_network_failures_skip_straight_to_local(
-    client, gemini, ollama, failure, reason
+    client, gemini, ollama, failure, reason, code
 ):
     gemini.scripts[MODEL] = [failure]
 
     events = ask(client)
 
     assert names(events) == ["meta", "notice", "meta", "delta", "done"]
-    assert events[1][1]["code"] == "fallback_local"
+    assert events[1][1]["code"] == code
     assert reason in events[1][1]["message"]
     assert [c["model"] for c in gemini.calls] == [MODEL]
 
@@ -510,7 +514,7 @@ def test_text_only_local_model_is_told_it_cannot_see_images(client, gemini, olla
     )
 
     notice = events[1][1]
-    assert notice["code"] == "fallback_local"
+    assert notice["code"] == "fallback_key"
     assert "cannot see" in notice["message"]
     sent = ollama.calls[0]
     assert sent["include_images"] is False

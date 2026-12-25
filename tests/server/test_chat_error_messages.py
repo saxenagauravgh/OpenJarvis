@@ -109,7 +109,7 @@ def test_image_request_without_a_key_says_how_to_fix_it(monkeypatch):
     response = _post(_app(_engine()), model="gemini-2.5-flash")
 
     assert response.status_code == 200
-    assert "Cloud Models tab" in response.text
+    assert "API Keys" in response.text
 
 
 def test_streamed_tool_call_deltas_never_carry_bytes():

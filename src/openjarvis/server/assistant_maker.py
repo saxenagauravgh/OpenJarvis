@@ -28,7 +28,7 @@ logger = logging.getLogger("openjarvis.server.assistants")
 #: ``google_common.GOOGLE_FALLBACK_MODEL``. ``google_common`` has no thinking
 #: budget setting, so the token limits leave room for a thinking model to think
 #: and still answer; a cut-off or empty reply is reported, never used.
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 MAKER_TEMPERATURE = 0.4
 GRADER_TEMPERATURE = 0.0
 MAKER_MAX_TOKENS = 8000

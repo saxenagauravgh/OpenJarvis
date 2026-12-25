@@ -16,7 +16,6 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "font_size": ("small", "default", "large"),
     "voice_detail": ("full", "step"),
     "model": (
-        "gemini-2.5-flash",
         "gemini-3.5-flash-lite",
         "gemini-3.8-flash",
         "qwen2.5:3b",
