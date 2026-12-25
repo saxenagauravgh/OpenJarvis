@@ -19,7 +19,7 @@ export function ImproveAnswer({ message }: { message: ChatMessage }) {
         const research = useResearch.getState();
         research.open(useAppStore.getState().activeAssistantId);
         void research.suggest(suggestionFor(message.traceId as string));
-        navigate('/data-sources');
+        navigate('/study');
       }}
     >
       Help Jarvis improve

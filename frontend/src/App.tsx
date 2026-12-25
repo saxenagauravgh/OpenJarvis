@@ -9,6 +9,7 @@ import { AgentsPage } from './pages/AgentsPage';
 import { AssistantsPage } from './pages/AssistantsPage';
 import { PracticePage } from './pages/PracticePage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
+import { StudyMaterialPage } from './pages/StudyMaterialPage';
 import { LogsPage } from './pages/LogsPage';
 import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
@@ -208,6 +209,7 @@ export default function App() {
           <Route path="dashboard" element={<DashboardPage />} />
           <Route path="settings" element={<SettingsPage />} />
           <Route path="get-started" element={<GetStartedPage />} />
+          <Route path="study" element={<StudyMaterialPage />} />
           <Route path="data-sources" element={<DataSourcesPage />} />
           <Route path="practice" element={<PracticePage />} />
           <Route path="assistants" element={<AssistantsPage />} />

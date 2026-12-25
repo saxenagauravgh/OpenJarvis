@@ -340,7 +340,7 @@ export function ChatArea() {
             {/* Quick action hints */}
             <div className="flex flex-wrap justify-center gap-3">
               <button
-                onClick={() => navigate('/data-sources')}
+                onClick={() => navigate(developerMode ? '/data-sources' : '/study')}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs cursor-pointer transition-colors"
                 style={{
                   background: 'var(--color-bg-secondary)',

@@ -17,6 +17,7 @@ import {
   Loader2,
   ScrollText,
   Database,
+  Library,
   Radar,
   UserCog,
   PencilLine,
@@ -62,14 +63,15 @@ export function Sidebar() {
   const navItems = [
     { path: '/', icon: MessageSquare, label: 'Chat' },
     { path: '/dashboard', icon: BarChart3, label: 'Dashboard' },
-    { path: '/data-sources', icon: Database, label: developerMode ? 'Data Sources' : 'Study Material' },
+    { path: '/study', icon: Library, label: 'Study Material' },
+    { path: '/data-sources', icon: Database, label: 'Data Sources' },
     { path: '/practice', icon: PencilLine, label: 'Practice' },
     { path: '/assistants', icon: UserCog, label: 'Assistants' },
     { path: '/agents', icon: Bot, label: 'Agents' },
     { path: '/logs', icon: ScrollText, label: 'Logs' },
     { path: '/settings', icon: Settings, label: 'Settings' },
     { path: '/get-started', icon: Rocket, label: 'Get Started' },
-  ].filter((item) => developerMode || ['/', '/data-sources', '/practice', '/assistants', '/settings'].includes(item.path));
+  ].filter((item) => developerMode || ['/', '/study', '/practice', '/assistants', '/settings'].includes(item.path));
 
   return (
     <>

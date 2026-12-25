@@ -1,7 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { motion } from 'motion/react';
 import { UploadForm } from '../components/UploadForm';
-import { StudyMaterialPage } from './StudyMaterialPage';
 import { useAppStore } from '../lib/store';
 import {
   fetchManagedAgents,
@@ -2114,11 +2113,6 @@ function MemorySection() {
 // ---------------------------------------------------------------------------
 
 export function DataSourcesPage() {
-  const developerMode = useAppStore((s) => s.settings.developerMode);
-  return developerMode ? <AllDataSourcesPage /> : <StudyMaterialPage />;
-}
-
-function AllDataSourcesPage() {
   const [agents, setAgents] = useState<ManagedAgent[]>([]);
   const [activeTab, setActiveTab] = useState<'sources' | 'messaging' | 'memory'>('sources');
   const [creatingAgent, setCreatingAgent] = useState(false);
