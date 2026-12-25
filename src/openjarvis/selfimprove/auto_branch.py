@@ -117,8 +117,8 @@ def add_auto_tests(
     for path in files:
         if _exists_in(repo, parent, path):
             raise PromoteError(f"{path} already exists on {branch}.")
-    name = _git(repo, "config", "user.name")
-    email = _git(repo, "config", "user.email")
+    name = _git(repo, "config", "--default", "", "user.name")
+    email = _git(repo, "config", "--default", "", "user.email")
     fd, index = tempfile.mkstemp(prefix="jarvis-index-")
     os.close(fd)
     os.unlink(index)
