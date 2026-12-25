@@ -1076,7 +1076,7 @@ export function SettingsPage() {
           {/* About */}
           <Section title="About">
             <p className="text-sm mb-2" style={{ color: 'var(--color-text-secondary)' }}>
-              <span className="font-semibold" style={{ color: 'var(--color-text)' }}>Jarvis 1.0</span>{' '}
+              <span className="font-semibold" style={{ color: 'var(--color-text)' }}>Jarvis 1.1</span>{' '}
               &mdash; your Physics, Chemistry and Maths tutor. Made from OpenJarvis, an open-source
               project.
             </p>
