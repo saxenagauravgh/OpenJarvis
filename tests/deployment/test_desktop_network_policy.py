@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import plistlib
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -58,6 +59,13 @@ def test_macos_bundle_entitles_audio_input() -> None:
     entitlements = plistlib.loads(path.read_bytes())
 
     assert entitlements["com.apple.security.device.audio-input"] is True
+
+
+def test_no_permission_is_listed_twice() -> None:
+    """macOS refuses to sign an app whose list has the same key twice."""
+    text = TAURI_CONFIG.with_name("Entitlements.plist").read_text(encoding="utf-8")
+    keys = re.findall(r"<key>(.+?)</key>", text)
+    assert keys and len(keys) == len(set(keys))
 
 
 def test_local_build_does_not_require_updater_signing_key() -> None:
