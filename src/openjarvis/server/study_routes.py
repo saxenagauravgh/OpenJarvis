@@ -12,7 +12,12 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from openjarvis.server import assistant_maker, study_folder, study_notes
+from openjarvis.server import (
+    assistant_maker,
+    study_folder,
+    study_notes,
+    study_suggestions,
+)
 from openjarvis.server.assistants import AssistantError
 from openjarvis.server.origin import require_trusted_origin
 from openjarvis.server.upload_router import open_store, shelf_for
@@ -50,10 +55,28 @@ class NoteRequest(ForAssistant):
     text: str = Field(max_length=20_000)
     sources: list[Source] = Field(max_length=10)
     note: str = Field("", max_length=40)
+    #: What suggested this note, so that it is not suggested again.
+    suggestion: str = Field("", max_length=100)
+
+
+class SuggestionRequest(ForAssistant):
+    suggestion: str = Field(max_length=100)
+
+
+class ProposeRequest(SuggestionRequest):
+    adultConfirmed: Any = False
 
 
 def _http(exc: AssistantError) -> HTTPException:
     return HTTPException(status_code=exc.status, detail=exc.message)
+
+
+def _adults_only(confirmed: Any) -> None:
+    """Google's terms require adults; only a literal JSON ``true`` confirms."""
+    if confirmed is not True:
+        raise HTTPException(
+            status_code=403, detail="Please confirm that you are 18 or older."
+        )
 
 
 # -- folder -----------------------------------------------------------------
@@ -98,11 +121,7 @@ async def stop_folder(assistant: str = "") -> dict[str, Any]:
 @router.post("/notes/draft")
 async def draft_note(body: DraftRequest, request: Request) -> dict[str, Any]:
     """Research a topic and write a draft. Nothing is saved."""
-    # Google's terms require adults; only a literal JSON ``true`` confirms.
-    if body.adultConfirmed is not True:
-        raise HTTPException(
-            status_code=403, detail="Please confirm that you are 18 or older."
-        )
+    _adults_only(body.adultConfirmed)
     shelf = await asyncio.to_thread(shelf_for, body.assistant)
     try:
         earlier = ""
@@ -122,7 +141,7 @@ def save_note(body: NoteRequest) -> dict[str, Any]:
     """Keep a draft that the learner has read."""
     shelf = shelf_for(body.assistant)
     try:
-        return study_notes.save(
+        note = study_notes.save(
             shelf,
             body.topic,
             body.title,
@@ -132,6 +151,9 @@ def save_note(body: NoteRequest) -> dict[str, Any]:
         )
     except AssistantError as exc:
         raise _http(exc) from None
+    if body.suggestion:
+        study_suggestions.close(body.suggestion)
+    return note
 
 
 @router.get("/notes/{note_id}")
@@ -151,12 +173,47 @@ def undo_note(note_id: str) -> dict[str, Any]:
         raise _http(exc) from None
 
 
+# -- what Jarvis could learn ------------------------------------------------
+
+
+@router.get("/suggestions")
+def list_suggestions(request: Request, assistant: str = "") -> dict[str, Any]:
+    """Unhelpful answers and weak chapters that a note could help with."""
+    traces = getattr(request.app.state, "trace_store", None)
+    return {"items": study_suggestions.suggestions(shelf_for(assistant), traces)}
+
+
+@router.post("/suggestions/draft")
+async def draft_suggestion(body: ProposeRequest, request: Request) -> dict[str, Any]:
+    """Research one suggestion. Nothing is saved."""
+    _adults_only(body.adultConfirmed)
+    shelf = await asyncio.to_thread(shelf_for, body.assistant)
+    state = request.app.state
+    try:
+        return await study_suggestions.propose(
+            shelf,
+            body.suggestion,
+            getattr(state, "trace_store", None),
+            assistant_maker.model_for(state),
+        )
+    except AssistantError as exc:
+        raise _http(exc) from None
+
+
+@router.post("/suggestions/close")
+def close_suggestion(body: SuggestionRequest) -> dict[str, bool]:
+    """The learner does not want this one."""
+    study_suggestions.close(body.suggestion)
+    return {"closed": True}
+
+
 async def forget_assistant(shelf: str) -> None:
     """Take away everything on the shelf of an assistant that was deleted."""
     await study_folder.stop(shelf)
 
     def clear() -> None:
         study_notes.forget_shelf(shelf)
+        study_suggestions.forget_shelf(shelf)
         with open_store() as store:
             store.delete_by_source(shelf)
 

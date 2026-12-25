@@ -254,11 +254,6 @@ export function StudyDocuments({
     });
   };
 
-  const update = (document: StudyDocument) => {
-    void useResearch.getState().update(document.note);
-    window.document.getElementById('research')?.scrollIntoView({ behavior: 'smooth' });
-  };
-
   const row = (document: StudyDocument) => (
     <StudyDocumentRow
       key={document.id}
@@ -284,7 +279,7 @@ export function StudyDocuments({
               })
           : undefined
       }
-      onUpdate={() => update(document)}
+      onUpdate={() => void useResearch.getState().update(document.note)}
       onUndo={() => void undo(document)}
     />
   );

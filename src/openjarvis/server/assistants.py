@@ -40,7 +40,8 @@ logger = logging.getLogger("openjarvis.server.assistants")
 BUILTIN_ID = "jee-tutor"
 DEFAULT_ACTIVE = BUILTIN_ID
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
-RESERVED_IDS = frozenset({BUILTIN_ID, "none", "default", "active"})
+#: "tutor" is what the tutor's own answers are recorded under.
+RESERVED_IDS = frozenset({BUILTIN_ID, "tutor", "none", "default", "active"})
 
 MAX_SOUL_CHARS = 8000
 MAX_NAME_CHARS = 60

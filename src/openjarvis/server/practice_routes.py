@@ -50,6 +50,22 @@ def _store():
     return PracticeStore(get_config_dir() / "practice.db")
 
 
+def practised() -> dict[str, dict[str, int]]:
+    """For each topic, how many questions were answered and got right."""
+    if not (get_config_dir() / "practice.db").exists():
+        return {}
+    with _store() as store:
+        return store.topics()
+
+
+def mistakes_in(topic: str) -> list[str]:
+    """The questions of *topic* in the mistake book."""
+    if not (get_config_dir() / "practice.db").exists():
+        return []
+    with _store() as store:
+        return [m["question"] for m in store.mistakes() if m["topic"] == topic]
+
+
 def _today() -> date:
     return date.today()
 
@@ -248,4 +264,4 @@ def forget(kind: str) -> dict[str, bool]:
         return {"removed": store.forget(kind)}
 
 
-__all__ = ["router"]
+__all__ = ["mistakes_in", "practised", "router"]

@@ -17,6 +17,7 @@ import { rehypeCitations } from '../../lib/rehype-citations';
 import { XRayFooter } from './XRayFooter';
 import { SpeakMessageButton } from './SpeakMessageButton';
 import { FeedbackButtons } from './FeedbackButtons';
+import { ImproveAnswer } from './ImproveAnswer';
 import { MessageError, MessageNotices, MessageOutcome } from './MessageStatus';
 import { SettingActionCard } from './SettingActionCard';
 import { SearchStatus, SourceList, StudySourceList, TeamStatus } from './WebProgress';
@@ -322,6 +323,7 @@ export function MessageBubble({ message, isLive = false, onRetry, onContinue }: 
           <CopyMessageButton content={cleanContent} />
           {!isLive && <SavePdfButton messageId={message.id} />}
           {!isLive && <FeedbackButtons message={message} />}
+          {!isLive && message.rating === 'down' && <ImproveAnswer message={message} />}
           {!isLive && (
             <SpeakMessageButton messageId={message.id} content={cleanContent} />
           )}

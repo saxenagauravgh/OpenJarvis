@@ -8,6 +8,7 @@ import type { StudyDocument } from '../lib/study-material';
 import { StudyDocumentRow } from './StudyDocuments';
 import { DraftWarning, NoteView } from './Study/ResearchTopic';
 import { FolderSummary, isReading } from './Study/StudyFolder';
+import { SuggestionRow } from './Study/Suggestions';
 
 const nothing = () => {};
 const book: StudyDocument = {
@@ -125,4 +126,15 @@ it('shows a draft with its sources, and numbers to check', () => {
   }
   expect(renderToStaticMarkup(<DraftWarning draft={draft} />)).toContain('999');
   expect(renderToStaticMarkup(<DraftWarning draft={{ ...draft, unconfirmed: [] }} />)).toBe('');
+});
+
+it('says why something is suggested', () => {
+  const show = (item: Parameters<typeof SuggestionRow>[0]['item']) =>
+    renderToStaticMarkup(
+      <SuggestionRow item={item} busy={false} onResearch={nothing} onClose={nothing} />,
+    );
+  expect(show({ id: 'a', kind: 'answer', title: 'Why?' })).toContain('not helpful');
+  const chapter = show({ id: 'c', kind: 'chapter', title: 'Optics', answered: 7, correct: 2 });
+  expect(chapter).toContain('2 of 7 right in Practice');
+  expect(chapter).toContain('Write a revision note');
 });

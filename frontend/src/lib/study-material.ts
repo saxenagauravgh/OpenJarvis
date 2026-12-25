@@ -181,8 +181,9 @@ export const saveWebNote = (
   assistant: string,
   { topic, title, text, sources }: WebNote,
   note = '',
+  suggestion = '',
 ): Promise<SavedWebNote> =>
-  send('POST', `${STUDY}/notes`, { assistant, topic, title, text, sources, note });
+  send('POST', `${STUDY}/notes`, { assistant, topic, title, text, sources, note, suggestion });
 
 export const readWebNote = async (id: string): Promise<SavedWebNote> =>
   jsonAnswer(await apiFetch(`${STUDY}/notes/${encodeURIComponent(id)}`));
@@ -191,3 +192,43 @@ export const readWebNote = async (id: string): Promise<SavedWebNote> =>
 export const undoWebNote = async (id: string): Promise<SavedWebNote | null> =>
   (await send<{ note: SavedWebNote | null }>('POST', `${STUDY}/notes/${encodeURIComponent(id)}/undo`))
     .note;
+
+// -- what Jarvis could learn -------------------------------------------------
+
+/** An answer that did not help, or a chapter that goes badly in Practice. */
+export interface Suggestion {
+  id: string;
+  kind: 'answer' | 'chapter';
+  /** The question, or the name of the chapter. */
+  title: string;
+  answered?: number;
+  correct?: number;
+}
+
+/** The suggestion for an answer that was marked as not helpful. */
+export const suggestionFor = (traceId: string): string => `answer-${traceId}`;
+
+export async function listSuggestions(assistant: string): Promise<Suggestion[]> {
+  const body = await jsonAnswer<{ items: Suggestion[] }>(
+    await apiFetch(`${STUDY}/suggestions${whose(assistant)}`),
+  );
+  return body.items;
+}
+
+export interface Proposal {
+  draft: WebNoteDraft;
+  /** The note it would replace. */
+  earlier: SavedWebNote | null;
+  /** What was asked, for an unhelpful answer. */
+  question: string;
+}
+
+export const draftSuggestion = (assistant: string, suggestion: string): Promise<Proposal> =>
+  send('POST', `${STUDY}/suggestions/draft`, {
+    assistant,
+    suggestion,
+    adultConfirmed: useAppStore.getState().adultConfirmed,
+  });
+
+export const closeSuggestion = (suggestion: string): Promise<void> =>
+  send('POST', `${STUDY}/suggestions/close`, { suggestion });

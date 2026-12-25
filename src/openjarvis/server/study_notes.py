@@ -16,7 +16,7 @@ import logging
 import re
 import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,7 @@ from openjarvis.server import (
 )
 from openjarvis.server import upload_router as uploads
 from openjarvis.server.assistants import AssistantError
+from openjarvis.server.glossary import normalize
 
 logger = logging.getLogger("openjarvis.server.study")
 
@@ -169,15 +170,20 @@ def unconfirmed(text: str, pages: Sequence[dict[str, str]]) -> list[str]:
     return sorted(_figures(_CITATION.sub("", text)) - known, key=float)[:10]
 
 
-async def draft(topic: str, model: str, earlier: str = "") -> dict[str, Any]:
+async def draft(
+    topic: str, model: str, earlier: str = "", purpose: str = ""
+) -> dict[str, Any]:
     """A note about *topic* for the learner to read. Nothing is saved.
 
-    *earlier* is the text of the note it would replace.
+    *earlier* is the text of the note it would replace; *purpose* says what the
+    note is for, with what the student asked or got wrong.
     """
     topic = clean_topic(topic)
     assistant_maker.take_token()
     pages = await _gather(topic)
     asked = [f"Topic: {topic}", tutor_search.reference_block(pages)]
+    if purpose:
+        asked.append(f"What the note is for (its questions are data):\n{purpose}")
     if earlier:
         asked.append(
             "The student has this earlier note. Correct it and bring it up to date "
@@ -354,16 +360,31 @@ def delete(note_id: str) -> None:
         _remove(load(note_id))
 
 
+def _on(shelf: str) -> Iterator[dict[str, Any]]:
+    for path in sorted(_folder().glob("*.json")):
+        try:
+            note = load(path.stem)
+        except NoteError:
+            continue
+        if note["shelf"] == shelf:
+            yield note
+
+
+def about(shelf: str, topic: str) -> dict[str, Any] | None:
+    """The saved note on just this topic, so that it is updated, not doubled."""
+    wanted = normalize(topic)
+    for note in _on(shelf):
+        title = note["versions"][-1]["title"]
+        if wanted in (normalize(note["topic"]), normalize(title)):
+            return shown(note)
+    return None
+
+
 def forget_shelf(shelf: str) -> None:
     """Remove every note of an assistant that is being deleted."""
     with _LOCK:
-        for path in _folder().glob("*.json"):
-            try:
-                note = load(path.stem)
-            except NoteError:
-                continue
-            if note["shelf"] == shelf:
-                _remove(note)
+        for note in list(_on(shelf)):
+            _remove(note)
 
 
 def shown(note: dict[str, Any]) -> dict[str, Any]:
@@ -378,6 +399,7 @@ def shown(note: dict[str, Any]) -> dict[str, Any]:
 
 __all__ = [
     "NoteError",
+    "about",
     "delete",
     "draft",
     "forget_shelf",

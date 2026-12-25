@@ -1,6 +1,7 @@
 /** The web note being researched. Kept here so that it survives leaving the page. */
 import { create } from 'zustand';
 import {
+  draftSuggestion,
   draftWebNote,
   readWebNote,
   saveWebNote,
@@ -19,17 +20,30 @@ interface Research {
   error: string;
   /** Said after saving. */
   done: string;
+  /** What suggested the draft, and the question that was not answered well. */
+  suggestion: string;
+  question: string;
   setTopic: (topic: string) => void;
   /** Another assistant was chosen; its drafts are its own. */
   open: (assistant: string) => void;
   search: () => Promise<void>;
   /** Research a saved note again. */
   update: (noteId: string) => Promise<void>;
+  /** Research something that Jarvis suggested. */
+  suggest: (suggestion: string) => Promise<void>;
   save: () => Promise<boolean>;
   discard: () => void;
 }
 
-const NOTHING = { earlier: null, draft: null, busy: '', error: '', done: '' } as const;
+const NOTHING = {
+  earlier: null,
+  draft: null,
+  busy: '',
+  error: '',
+  done: '',
+  suggestion: '',
+  question: '',
+} as const;
 const words = (problem: unknown) =>
   problem instanceof Error ? problem.message : 'That did not work. Please try again.';
 
@@ -40,7 +54,7 @@ export const useResearch = create<Research>((set, get) => ({
   assistant: '',
   topic: '',
   ...NOTHING,
-  setTopic: (topic) => set({ topic, error: '', done: '' }),
+  setTopic: (topic) => set({ topic, error: '', done: '', question: '' }),
   open: (assistant) => {
     if (assistant === get().assistant) return;
     latest += 1;
@@ -72,15 +86,31 @@ export const useResearch = create<Research>((set, get) => ({
       if (mine === latest) set({ ...NOTHING, error: words(problem) });
     }
   },
+  suggest: async (suggestion) => {
+    if (get().busy) return;
+    const mine = (latest += 1);
+    set({ ...NOTHING, suggestion, topic: '', busy: 'searching' });
+    try {
+      const found = await draftSuggestion(get().assistant, suggestion);
+      if (mine === latest) set({ ...found, topic: found.draft.topic, busy: '' });
+    } catch (problem) {
+      if (mine === latest) set({ ...NOTHING, error: words(problem) });
+    }
+  },
   save: async () => {
-    const { assistant, draft, earlier, busy } = get();
+    const { assistant, draft, earlier, busy, suggestion, question } = get();
     if (busy || !draft) return false;
     const mine = latest;
     set({ busy: 'saving', error: '' });
     try {
-      await saveWebNote(assistant, draft, earlier?.id);
+      await saveWebNote(assistant, draft, earlier?.id, suggestion);
       if (mine === latest) {
-        set({ ...NOTHING, topic: '', done: `Saved "${draft.title}". You can ask about it now.` });
+        set({
+          ...NOTHING,
+          topic: '',
+          question,
+          done: `Saved "${draft.title}". You can ask about it now.`,
+        });
       }
       return true;
     } catch (problem) {
@@ -90,6 +120,6 @@ export const useResearch = create<Research>((set, get) => ({
   },
   discard: () => {
     latest += 1;
-    set({ ...NOTHING, topic: get().earlier ? '' : get().topic });
+    set({ ...NOTHING, topic: get().earlier || get().suggestion ? '' : get().topic });
   },
 }));

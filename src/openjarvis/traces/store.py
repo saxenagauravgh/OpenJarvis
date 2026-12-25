@@ -252,9 +252,10 @@ class TraceStore:
         outcome: Optional[str] = None,
         since: Optional[float] = None,
         until: Optional[float] = None,
+        feedback: Optional[float] = None,
         limit: int = 100,
     ) -> List[Trace]:
-        """Query traces with optional filters."""
+        """Query traces with optional filters, newest first."""
         clauses: List[str] = []
         params: List[Any] = []
         if agent is not None:
@@ -272,6 +273,9 @@ class TraceStore:
         if until is not None:
             clauses.append("started_at <= ?")
             params.append(until)
+        if feedback is not None:
+            clauses.append("feedback = ?")
+            params.append(feedback)
         where = " AND ".join(clauses) if clauses else "1=1"
         sql = f"SELECT * FROM traces WHERE {where} ORDER BY started_at DESC LIMIT ?"
         params.append(limit)

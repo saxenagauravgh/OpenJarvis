@@ -1,6 +1,9 @@
+import { useEffect, useRef } from 'react';
 import { Globe } from 'lucide-react';
+import { useNavigate } from 'react-router';
 import { openExternalUrl } from '../../lib/connectors-api';
 import { useResearch } from '../../lib/research';
+import { useAppStore } from '../../lib/store';
 import type { WebNote, WebNoteDraft } from '../../lib/study-material';
 import { MathText } from '../MathText';
 import { BUTTON, CARD, FIELD, MAIN, MUTED, PLAIN, SOFT, TEXT } from './styles';
@@ -56,11 +59,19 @@ export function DraftWarning({ draft }: { draft: WebNoteDraft }) {
 
 /** Research a topic on the web, read the draft, and save it or not. */
 export function ResearchTopic({ onSaved }: { onSaved: () => void }) {
-  const { topic, earlier, draft, busy, error, done, setTopic, search, save, discard } =
+  const { topic, earlier, draft, busy, error, done, question, setTopic, search, save, discard } =
     useResearch();
+  const setComposerDraft = useAppStore((s) => s.setComposerDraft);
+  const navigate = useNavigate();
+  const card = useRef<HTMLElement>(null);
+  // It can be started from a document, a suggestion or an answer in the chat.
+  const stage = draft ? 'draft' : busy;
+  useEffect(() => {
+    if (stage) card.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [stage]);
   return (
     <section
-      id="research"
+      ref={card}
       className="mt-4 rounded-xl p-5"
       style={CARD}
       aria-label="Research a topic"
@@ -117,6 +128,14 @@ export function ResearchTopic({ onSaved }: { onSaved: () => void }) {
             {earlier && <NoteView note={earlier} heading="Your note now" />}
             <NoteView note={draft} heading={earlier ? 'New draft' : 'Draft, not saved yet'} />
           </div>
+          {question && (
+            <p className="mt-3 text-xs" style={SOFT}>
+              For your question:{' '}
+              <span dir="auto">
+                {question.length > 200 ? `${question.slice(0, 200)}...` : question}
+              </span>
+            </p>
+          )}
           <DraftWarning draft={draft} />
           <p className="mt-3 text-xs" style={MUTED}>
             Websites and AI can be wrong. Compare it with your textbook.
@@ -143,7 +162,19 @@ export function ResearchTopic({ onSaved }: { onSaved: () => void }) {
       )}
       {done && (
         <p role="status" className="mt-3 text-xs" style={{ color: 'var(--color-success)' }}>
-          {done}
+          {done}{' '}
+          {question && (
+            <button
+              className={BUTTON}
+              style={PLAIN}
+              onClick={() => {
+                setComposerDraft(question);
+                navigate('/');
+              }}
+            >
+              Ask the question again
+            </button>
+          )}
         </p>
       )}
     </section>

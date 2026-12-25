@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ResearchTopic } from '../components/Study/ResearchTopic';
 import { StudyFolder } from '../components/Study/StudyFolder';
+import { Suggestions } from '../components/Study/Suggestions';
 import { CARD, FIELD, SOFT, TEXT } from '../components/Study/styles';
 import { StudyDocuments } from '../components/StudyDocuments';
 import { UploadForm } from '../components/UploadForm';
@@ -57,6 +58,7 @@ export function StudyMaterialPage() {
         </div>
         <StudyFolder key={`folder ${assistant}`} assistant={assistant} onChange={changed} />
         <ResearchTopic onSaved={changed} />
+        <Suggestions key={`ideas ${assistant}`} assistant={assistant} version={version} />
         <StudyDocuments
           key={`files ${assistant}`}
           version={version}

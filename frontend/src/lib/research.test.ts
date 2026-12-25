@@ -1,11 +1,13 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const calls = {
+  draftSuggestion: vi.fn(),
   draftWebNote: vi.fn(),
   readWebNote: vi.fn(),
   saveWebNote: vi.fn(),
 };
 vi.mock('./study-material', () => ({
+  draftSuggestion: (...a: unknown[]) => calls.draftSuggestion(...a),
   draftWebNote: (...a: unknown[]) => calls.draftWebNote(...a),
   readWebNote: (...a: unknown[]) => calls.readWebNote(...a),
   saveWebNote: (...a: unknown[]) => calls.saveWebNote(...a),
@@ -29,7 +31,7 @@ it('shows a draft and saves it only when asked', async () => {
   expect(state().draft).toEqual(draft);
   expect(calls.saveWebNote).not.toHaveBeenCalled();
   expect(await state().save()).toBe(true);
-  expect(calls.saveWebNote).toHaveBeenCalledWith('', draft, undefined);
+  expect(calls.saveWebNote).toHaveBeenCalledWith('', draft, undefined, '');
   expect(state()).toMatchObject({ draft: null, topic: '' });
   expect(state().done).toContain('Zog');
 });
@@ -51,7 +53,7 @@ it('replaces a saved note only with its own draft', async () => {
   expect(calls.draftWebNote).toHaveBeenCalledWith('', 'zog', 'n1');
   expect(state().earlier).toEqual(earlier);
   await state().save();
-  expect(calls.saveWebNote).toHaveBeenCalledWith('', draft, 'n1');
+  expect(calls.saveWebNote).toHaveBeenCalledWith('', draft, 'n1', '');
 });
 
 it('ignores a draft that arrives after stopping or for another assistant', async () => {
@@ -69,4 +71,17 @@ it('ignores a draft that arrives after stopping or for another assistant', async
   arrive(draft);
   await searching;
   expect(state()).toMatchObject({ draft: null, busy: '', topic: '' });
+});
+
+it('proposes a note for an unhelpful answer, and offers to ask again', async () => {
+  calls.draftSuggestion.mockResolvedValue({ draft, earlier: null, question: 'Why?' });
+  await state().suggest('answer-1');
+  expect(calls.draftSuggestion).toHaveBeenCalledWith('', 'answer-1');
+  expect(state()).toMatchObject({ draft, topic: 'zog', question: 'Why?', busy: '' });
+  expect(calls.saveWebNote).not.toHaveBeenCalled();
+  await state().save();
+  expect(calls.saveWebNote).toHaveBeenCalledWith('', draft, undefined, 'answer-1');
+  expect(state()).toMatchObject({ draft: null, question: 'Why?', suggestion: '' });
+  state().setTopic('next');
+  expect(state().question).toBe('');
 });
