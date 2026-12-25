@@ -254,8 +254,8 @@ export async function resetInferenceSource(): Promise<void> {
 export async function fetchModels(): Promise<ModelInfo[]> {
   if (isTauri()) {
     try {
-      const result = await tauriInvoke<{ data?: ModelInfo[] }>('fetch_models');
-      return result?.data || [];
+      const result = await tauriInvoke<{ data?: unknown }>('fetch_models');
+      if (Array.isArray(result?.data)) return result.data as ModelInfo[];
     } catch {
       // Fall through to fetch
     }
@@ -436,13 +436,20 @@ export interface SpeechHealth {
   reason?: string;
 }
 
-export async function transcribeAudio(audioBlob: Blob, filename = 'recording.webm'): Promise<TranscriptionResult> {
+export async function transcribeAudio(
+  audioBlob: Blob,
+  filename = 'recording.webm',
+  opts: { hotwords?: string; language?: string } = {},
+): Promise<TranscriptionResult> {
   if (isTauri()) {
     try {
       const buffer = await audioBlob.arrayBuffer();
       return await tauriInvoke<TranscriptionResult>('transcribe_audio', {
         audioData: Array.from(new Uint8Array(buffer)),
         filename,
+        hotwords: opts.hotwords ?? null,
+        language: opts.language ?? null,
+        apiKey: getApiKey() || null,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -451,6 +458,8 @@ export async function transcribeAudio(audioBlob: Blob, filename = 'recording.web
   }
   const formData = new FormData();
   formData.append('file', audioBlob, filename);
+  if (opts.hotwords) formData.append('hotwords', opts.hotwords);
+  if (opts.language) formData.append('language', opts.language);
   const res = await apiFetch(`/v1/speech/transcribe`, {
     method: 'POST',
     body: formData,
