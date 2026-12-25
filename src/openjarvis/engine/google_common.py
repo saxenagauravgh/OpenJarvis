@@ -20,8 +20,10 @@ import time
 import traceback
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -445,7 +447,7 @@ async def stream_text(
     api_key = load_api_key()
     if not api_key:
         raise MissingAPIKeyError(
-            "GEMINI_API_KEY not set — add it in the Cloud Models tab"
+            "GEMINI_API_KEY not set — add it in Settings under API Keys"
         )
     system_instruction, contents = build_contents(messages)
     config = build_config(
@@ -495,6 +497,7 @@ class ErrorInfo:
     code: str  # no_key | bad_key | quota | busy | network | internal
     message: str
     retryable: bool
+    reason: str = ""  # the same in a few words, when there is more to say
 
 
 _ERRORS: Dict[str, ErrorInfo] = {
@@ -502,14 +505,14 @@ _ERRORS: Dict[str, ErrorInfo] = {
     for info in (
         ErrorInfo(
             "no_key",
-            "No API key is set up for this model. Add it in the Cloud Models "
-            "tab, then try again.",
+            "No API key is set up for this model. Add it in Settings under API "
+            "Keys, then try again.",
             False,
         ),
         ErrorInfo(
             "bad_key",
-            "The API key was rejected. Check the key in the Cloud Models tab, "
-            "then try again.",
+            "The API key was rejected. Check it in Settings under API Keys, then "
+            "try again.",
             False,
         ),
         ErrorInfo(
@@ -549,6 +552,34 @@ _TOO_LONG = ErrorInfo(
     "chat or shorten the conversation, then try again.",
     False,
 )
+
+
+def _daily_reset(now: Optional[datetime] = None) -> str:
+    """When Google's daily limits start again, as a local time like "1:30 PM".
+
+    They reset at midnight Pacific time:
+    https://ai.google.dev/gemini-api/docs/rate-limits
+    """
+    here = now or datetime.now().astimezone()
+    pacific = here.astimezone(ZoneInfo("America/Los_Angeles"))
+    reset = datetime.combine(
+        pacific.date() + timedelta(days=1), datetime.min.time(), pacific.tzinfo
+    )
+    return reset.astimezone(here.tzinfo).strftime("%I:%M %p").lstrip("0")
+
+
+def _daily_limit() -> ErrorInfo:
+    try:
+        when = f"It resets at about {_daily_reset()}."
+    except Exception:  # no time-zone data on this computer
+        when = "It resets once a day."
+    return ErrorInfo(
+        "quota",
+        f"Today's Gemini limit for this model is used up. {when} Until then you "
+        "can use another model.",
+        False,
+        f"today's Gemini limit is used up ({when[0].lower()}{when[1:-1]})",
+    )
 
 
 def error_info(code: str) -> ErrorInfo:
@@ -602,7 +633,9 @@ def classify_error(exc: BaseException) -> ErrorInfo:
         if status == 408:
             return _ERRORS["network"]
         if status == 429:
-            return _ERRORS["quota"]
+            # Google names the limit, e.g. GenerateRequestsPerDayPerProject...
+            daily = "perday" in str(exc).replace("_", "").lower()
+            return _daily_limit() if daily else _ERRORS["quota"]
         if status in (500, 502, 503, 504, 529):
             return _ERRORS["busy"]
         if status < 500:

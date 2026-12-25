@@ -145,6 +145,12 @@ export interface WebSource {
   url: string;
 }
 
+/** An uploaded document the tutor looked in, with the pages it was given. */
+export interface StudySource {
+  title: string;
+  pages: number[];
+}
+
 export type TeamMember = 'physics' | 'chemistry' | 'maths' | 'solver' | 'checker';
 
 /** How one member of the expert team is getting on with a reply. */
@@ -160,6 +166,8 @@ export interface TutorChoices {
   /** Also open the top search results and read them. */
   deep?: boolean;
   team: boolean;
+  /** "Just a hint": the learner wants to solve it alone. */
+  hint?: boolean;
 }
 
 export interface ChatMessage {
@@ -188,11 +196,16 @@ export interface ChatMessage {
   webSearches?: string[];
   /** Web pages shown under a reply; never sent back as history. */
   webSources?: WebSource[];
+  studySources?: StudySource[];
   /** Progress of the expert team on this reply. */
   team?: TeamProgress[];
   /** A settings change proposed with this reply. */
   action?: SettingAction;
   finishReason?: FinishReason;
+  /** The server's record of this reply; what a thumbs rating refers to. */
+  traceId?: string;
+  /** The reader's thumbs rating of this reply; never sent back as history. */
+  rating?: 'up' | 'down';
   /** The user stopped generation. */
   stopped?: boolean;
   /** Said or typed in a live voice session; never read aloud again by the app. */

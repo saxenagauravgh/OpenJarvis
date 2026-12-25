@@ -27,6 +27,7 @@ from openjarvis.server import (  # noqa: E402
     tutor_routes,
 )
 from openjarvis.server.app import create_app  # noqa: E402
+from openjarvis.server.tutor_knowledge import StudyMaterial  # noqa: E402
 
 FAKE_KEY = "AIzaFAKE-test-key-0123456789"
 PERSONA = "PERSONA-MARKER: you are the adult JEE tutor."
@@ -102,7 +103,12 @@ def gemini(home, monkeypatch):
     fake = FakeGemini()
     monkeypatch.setattr(google_common, "create_client", fake.factory)
     monkeypatch.setattr(tutor_routes, "select_notes", lambda q: NOTES_MARK)
-    monkeypatch.setattr(tutor_routes, "study_material", lambda q, db: MATERIAL_MARK)
+    monkeypatch.setattr(
+        tutor_routes,
+        "read_study_material",
+        # Only the tutor's shelf has anything on it.
+        lambda q, db, shelf: StudyMaterial(MATERIAL_MARK if shelf == "upload" else ""),
+    )
     return fake
 
 
@@ -588,7 +594,8 @@ def test_voice_with_a_new_assistant_has_no_tutor_tools_or_wording(client):
     assert frames[-1] == live_session.state_event("ready")
     config = live.configs[0]
     names = [d.name for d in config.tools[0].function_declarations]
-    assert "read_study_material" not in names and "web_search" not in names
+    # It reads files attached during Talk, and those on this assistant's shelf.
+    assert "read_study_material" in names and "web_search" not in names
     text = config.system_instruction
     assert SOUL in text and assistants.SAFETY_PREAMBLE in text
     assert text.index(SOUL) < text.index(assistants.SAFETY_PREAMBLE)
@@ -618,7 +625,7 @@ def test_voice_unknown_assistant_is_a_clean_error(client):
     assert not live.configs
 
 
-def test_preamble_says_the_assistant_cannot_read_files():
-    assert "files the user attaches" in assistants.SAFETY_PREAMBLE
-    assert "uploaded Study Material" in assistants.SAFETY_PREAMBLE
+def test_preamble_says_which_files_the_assistant_can_read():
+    assert "files the user attaches" in assistants.SAFETY_PREAMBLE.replace("\n", " ")
+    assert "Study Material of other assistants" in assistants.SAFETY_PREAMBLE
     assert "Never pretend to have read it" in assistants.SAFETY_PREAMBLE

@@ -1,7 +1,7 @@
 /** What a reply searched for, who worked on it, and where its facts came from. */
-import { Check, Globe, Loader2, Users, X } from 'lucide-react';
-import { safeSources } from '../../lib/chat/web';
-import type { ChatMessage, TeamProgress, WebSource } from '../../types';
+import { BookOpen, Check, Globe, Loader2, Users, X } from 'lucide-react';
+import { pageLabel, safeSources, safeStudySources } from '../../lib/chat/web';
+import type { ChatMessage, StudySource, TeamProgress, WebSource } from '../../types';
 
 const MUTED = { color: 'var(--color-text-tertiary)' };
 
@@ -102,6 +102,28 @@ export function SourceList({ sources }: { sources?: WebSource[] }) {
           </li>
         ))}
       </ol>
+    </div>
+  );
+}
+
+/** The uploaded books and pages the tutor was given for an answer. */
+export function StudySourceList({ sources }: { sources?: StudySource[] }) {
+  const books = safeStudySources(sources);
+  if (!books.length) return null;
+  return (
+    <div
+      data-no-speech
+      className="mt-3 flex items-start gap-1.5 text-xs"
+      style={{ ...MUTED, overflowWrap: 'anywhere' }}
+      title="Pages are counted from the start of the file, so the printed number may differ"
+    >
+      <BookOpen size={13} className="mt-0.5 shrink-0" aria-hidden />
+      <span dir="auto">
+        <span className="font-medium">Looked in your Study Material: </span>
+        {books
+          .map(({ title, pages }) => [title, pageLabel(pages)].filter(Boolean).join(', '))
+          .join('; ')}
+      </span>
     </div>
   );
 }

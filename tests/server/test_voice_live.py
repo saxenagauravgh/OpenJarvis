@@ -24,9 +24,10 @@ from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
 from openjarvis.core.config import JarvisConfig  # noqa: E402
 from openjarvis.core.events import EventBus  # noqa: E402
-from openjarvis.server import live_session  # noqa: E402
+from openjarvis.server import live_session, safety  # noqa: E402
 from openjarvis.server.app import create_app  # noqa: E402
 from openjarvis.server.live_session import LiveBridge, Turn  # noqa: E402
+from openjarvis.server.tutor_knowledge import StudyMaterial  # noqa: E402
 
 URL = "/v1/voice/live"
 FAKE_KEY = "AIzaFAKE-test-key-0123456789"
@@ -402,6 +403,20 @@ def test_every_field_and_several_turns(client, gemini):
             assert event(ws)["turnId"] == turn
             assert event(ws) == {"type": "turn_complete", "turnId": turn}
         assert len(gemini.sessions) == 1
+
+
+def test_spoken_self_harm_shows_the_helpline_once_per_turn(client, gemini):
+    with client.websocket_connect(URL) as ws:
+        ready(ws)
+        # The words arrive in pieces, as they do from the real service.
+        gemini.sessions[0].push(heard("I want to "), heard("die."), heard(" Help"))
+        assert [event(ws)["type"] for _ in range(2)] == ["transcript"] * 2
+        board = event(ws)
+        assert (board["type"], board["turnId"]) == ("board", 1)
+        assert safety.HELPLINE_NUMBER in board["markdown"]
+        assert event(ws)["type"] == "transcript"
+        gemini.sessions[0].push(done())
+        assert event(ws)["type"] == "turn_complete"
 
 
 # -- tools ------------------------------------------------------------------
@@ -926,8 +941,11 @@ def test_voice_search_can_be_turned_off(client, gemini, searches):
 def test_voice_reads_study_material_and_speaks_about_it(
     client, gemini, monkeypatch, preamble
 ):
-    def study(request):
-        return f"## Files in Study Material\n- notes.pdf ({request})"
+    def study(request, shelf):
+        assert shelf == "upload"
+        text = f"## Files in Study Material\n- notes.pdf ({request})"
+        shown = ({"title": "notes.pdf", "pages": [3]},) if request else ()
+        return StudyMaterial(text, shown)
 
     monkeypatch.setattr(live_session, "_study_material", study)
     with client.websocket_connect(URL) as ws:
@@ -938,6 +956,9 @@ def test_voice_reads_study_material_and_speaks_about_it(
             assert ws.receive_bytes() == b"hm"
         session.push(tool("read_study_material", {"request": "my notes"}, "r1"))
         wait_until(lambda: len(session.responses) == 1)
+        shown = event(ws)
+        assert shown["type"] == "study"
+        assert shown["items"] == [{"title": "notes.pdf", "pages": [3]}]
         # The answer about the file belongs to the same turn.
         session.push(done(), said("Your notes say"), done())
         assert event(ws)["turnId"] == 1
@@ -950,7 +971,9 @@ def test_voice_reads_study_material_and_speaks_about_it(
 
 
 def test_voice_says_so_when_nothing_is_uploaded(client, gemini, monkeypatch):
-    monkeypatch.setattr(live_session, "_study_material", lambda request: "")
+    monkeypatch.setattr(
+        live_session, "_study_material", lambda request, shelf: StudyMaterial()
+    )
     with client.websocket_connect(URL) as ws:
         ready(ws)
         session = gemini.sessions[0]

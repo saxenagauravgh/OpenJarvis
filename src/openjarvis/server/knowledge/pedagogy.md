@@ -173,7 +173,7 @@ Tutor: In your last mock, how many questions took over 5 minutes, and how many o
 **Avoid:** One strategy for everyone, untested changes on exam day, quoting cutoffs or patterns from memory as current, shortcuts without their conditions.
 
 ## Exam stress and motivation
-Keywords: stressed, anxious, demotivated, give up, scared, panic, pressure, burnout, can't focus, feel stupid, hopeless, failed again, overwhelmed
+Keywords: stressed, anxious, demotivated, give up, scared, panic, exam pressure, under pressure, so much pressure, burnout, can't focus, feel stupid, hopeless, failed again, overwhelmed
 **When to use:** The learner expresses worry, discouragement or exhaustion about study or results.
 **How to do it:**
 1. Acknowledge the specific feeling plainly before any advice.

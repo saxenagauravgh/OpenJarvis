@@ -170,5 +170,18 @@ def test_long_files_are_cut_and_say_so(tmp_path, monkeypatch):
     assert "Only the beginning" in found and "left hand rule" not in found
 
 
+@pytest.mark.parametrize(
+    ("question", "subject"),
+    [
+        ("घर्षण बल क्या है?", "physics"),
+        ("dwighat samikaran kaise hal karein", "mathematics"),
+        ("ऑक्सीकरण और अपचयन समझाइए", "chemistry"),
+    ],
+)
+def test_hindi_and_hinglish_questions_get_notes_too(question, subject):
+    assert tk.detect_subjects([question])[0] == subject
+    assert f"### {subject.title()}:" in tk.select_notes([question])
+
+
 def test_nothing_uploaded_adds_nothing(tmp_path):
     assert tk.study_material(["my notes"], tmp_path / "knowledge.db") == ""

@@ -98,7 +98,7 @@ Keywords: ph calculation, buffer solution, solubility product, common ion effect
 
 ## Redox Reactions
 Level: 11, JEE
-Keywords: oxidation number, balancing redox, half reaction method, disproportionation, oxidising agent, reducing agent, permanganate titration, dichromate, iodometry, n factor
+Keywords: oxidation, reduction, oxidation number, balancing redox, half reaction method, disproportionation, oxidising agent, reducing agent, permanganate titration, dichromate, iodometry, n factor
 **Key results:** O is usually $-2$ (peroxide $-1$, superoxide $-\frac12$, in $OF_2$ $+2$); H $+1$ ($-1$ in metal hydrides); F always $-1$ in compounds. $CrO_5$: Cr $+6$. $MnO_4^-$: n-factor 5 in acid ($Mn^{2+}$), 3 in neutral or weakly basic ($MnO_2$), 1 in strongly basic ($MnO_4^{2-}$). $Cr_2O_7^{2-}$ acid: 6. $2S_2O_3^{2-}+I_2\to S_4O_6^{2-}+2I^-$. $H_2O_2$ acts both ways. Disproportionation: $Cl_2+2OH^-\to Cl^-+ClO^-+H_2O$ (cold dilute); hot concentrated gives $ClO_3^-$.
 **Methods:** Half reactions: balance atoms other than O, H; O with $H_2O$; H with $H^+$; charge with $e^-$; in base add $OH^-$ to cancel $H^+$. Titrations: equivalents equal; back titration subtracts excess. Disproportionation n-factor $=\frac{n_1n_2}{n_1+n_2}$ per mole of reactant. Average oxidation number may hide different atoms (check structure, e.g. $S_2O_3^{2-}$).
 **Common mistakes:** HCl or $HNO_3$ to acidify permanganate titrations (use dilute $H_2SO_4$); unbalanced charge; expecting an element in its maximum state to be oxidised further, or in its minimum state to be reduced.

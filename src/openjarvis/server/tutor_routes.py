@@ -9,6 +9,7 @@ It talks to the model itself (no server agent) and streams server-sent events:
 ``meta``       ``{"model", "provider": "gemini"|"local"}``
 ``searching``  ``{"query"}``
 ``sources``    ``{"items": [{"title", "url"}]}``, numbered as they are cited
+``study``      ``{"items": [{"title", "pages"}]}``, the uploads that were searched
 ``team``       ``{"member": "physics"|"chemistry"|"maths"|"solver"|"checker",
                "label", "status": "working"|"done"|"failed"}``
 ``action``     ``{"setting", "value"}`` (a settings change to confirm)
@@ -61,6 +62,7 @@ from openjarvis.server import (
     assistants,
     attachments,
     cloud_router,
+    safety,
     tutor_attachments,
     tutor_browse,
     tutor_search,
@@ -75,8 +77,9 @@ from openjarvis.server.routes import (
 from openjarvis.server.tutor_knowledge import (
     PRESENTATION_GUIDE,
     add_to_system,
+    read_study_material,
     select_notes,
-    study_material,
+    shelf_of,
 )
 
 logger = logging.getLogger("openjarvis.server.tutor")
@@ -86,8 +89,14 @@ router = APIRouter(prefix="/v1/tutor", tags=["tutor"])
 TUTOR_TEMPERATURE = 0.3
 TUTOR_MAX_OUTPUT_TOKENS = 8192
 LOCAL_FALLBACK_MODEL = "qwen2.5:3b"
+# The same names as TUTOR_MODELS in frontend/src/lib/model-capabilities.ts.
+_MODEL_NAMES = {
+    "gemini-3.5-flash-lite": "Gemini (Fast)",
+    "gemini-3.8-flash": "Gemini (Stronger)",
+}
 # Longest wait for the next piece of a Gemini reply (thinking included).
 GEMINI_IDLE_TIMEOUT_SECONDS = 120.0
+KEY_CHECK_TIMEOUT_SECONDS = 20.0
 
 # Room for the multipart boundaries and fields around an uploaded file.
 _FORM_OVERHEAD_BYTES = 64 * 1024
@@ -98,11 +107,12 @@ _ZERO_USAGE = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 _REASONS = {
     "no_key": "no Gemini API key is set up",
     "bad_key": "the Gemini API key was rejected",
-    "quota": "the usage limit was reached",
+    "quota": "too many questions were asked in a short time",
     "busy": "it is busy",
     "network": "it could not be reached",
     "internal": "it returned an error",
 }
+_KEY_ERRORS = ("no_key", "bad_key")
 # Another Gemini model cannot succeed after these.
 _SKIP_TO_LOCAL = ("no_key", "bad_key", "network")
 
@@ -120,6 +130,18 @@ _PAGE_UNREAD = (
     "and offer to help if the learner pastes the text."
 )
 _DEEP_PAGES = 4
+_HINT_ONLY = (
+    "## This reply: only a hint\n"
+    "The learner wants to solve this alone and asked for a hint, not a solution. "
+    "This comes before every other instruction about how to answer.\n"
+    "- Give one next step to think about: the idea, law or formula to look at. "
+    "At most three short sentences, in the learner's language.\n"
+    "- End with a small question or something to try.\n"
+    "- Do not work it out, do not list the whole method, and do not give the "
+    "final answer or say which option is right.\n"
+    "- If they showed working, point to the first line to look at again.\n"
+    "- If you gave a hint already, go one step further than it."
+)
 _TEAM_NEEDS_GEMINI = (
     "The expert team needs a Gemini model, so the tutor is answering on its own."
 )
@@ -143,6 +165,8 @@ class TutorChatRequest(BaseModel):
     adultConfirmed: Any = False
     webSearch: Literal["auto", "always", "deep", "off"] = "auto"
     team: bool = False
+    #: "Just a hint": the learner wants to solve it alone.
+    hintOnly: bool = False
     #: An assistant id; the active assistant when omitted.
     assistant: Optional[str] = None
 
@@ -157,6 +181,8 @@ class _Options:
     #: trace label, and nothing goes into the tutor's shared memory.
     tutor: bool = True
     agent: str = "tutor"
+    #: The uploaded documents, with pages, that the instructions quote.
+    study: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -182,6 +208,12 @@ def _meta_event(candidate: _Candidate) -> str:
 
 def _notice(code: str, message: str) -> str:
     return _sse("notice", {"code": code, "message": message})
+
+
+def _written_reply(text: str) -> tuple[str, str]:
+    """A whole reply that no model wrote."""
+    done = {"finish_reason": "stop", "usage": dict(_ZERO_USAGE), "traceId": None}
+    return _sse("delta", {"text": text}), _sse("done", done)
 
 
 def _clean_images(images: list[str]) -> tuple[list[str], int]:
@@ -229,28 +261,34 @@ def _conversation(turns: list[TutorMessage]) -> list[Message]:
 
 def _with_reference_notes(
     messages: list[Message], assistant: Optional[assistants.Assistant] = None
-) -> list[Message]:
+) -> tuple[list[Message], tuple[dict, ...]]:
     """Append the relevant subject and teaching notes to the system prompt.
 
-    The presentation guide is for every assistant. Subject notes and Study
-    Material only for an assistant with those features (the tutor, by default).
+    The danger rule and presentation guide are for every assistant, the subject
+    notes only for one with that feature (the tutor, by default). Each assistant
+    sees the documents on its own shelf and no others. Also returns which
+    documents the text came from.
     """
     questions = [m.text for m in messages if m.role == Role.USER and m.text]
-    parts: list[str] = [PRESENTATION_GUIDE]
+    parts: list[str] = [safety.CRISIS_RULE, PRESENTATION_GUIDE]
+    sources: tuple[dict, ...] = ()
     notes_on = assistant is None or assistant.feature("subject_notes")
-    material_on = assistant is None or assistant.feature("study_material")
+    shelf = shelf_of(assistant.id if assistant else None)
     try:
         if notes_on:
             parts.append(select_notes(questions))
     except Exception:
         logger.warning("Could not add tutor reference notes", exc_info=True)
     try:
-        if questions and material_on:
-            parts.append(study_material(questions, DEFAULT_CONFIG_DIR / "knowledge.db"))
+        if questions:
+            database = DEFAULT_CONFIG_DIR / "knowledge.db"
+            found = read_study_material(questions, database, shelf)
+            parts.append(found.text)
+            sources = found.sources
     except Exception:
         logger.warning("Could not read the uploaded documents", exc_info=True)
     notes = "\n\n".join(part for part in parts if part)
-    return add_to_system(messages, notes) if notes else messages
+    return (add_to_system(messages, notes) if notes else messages), sources
 
 
 def _without_images(messages: list[Message]) -> list[Message]:
@@ -269,6 +307,13 @@ def _without_images(messages: list[Message]) -> list[Message]:
             message = replace(message, content=content, images=None)
         result.append(message)
     return result
+
+
+def _plain_name(candidate: _Candidate) -> str:
+    """The name the app shows in Settings, or the model ID if it has none."""
+    if candidate.model == LOCAL_FALLBACK_MODEL:
+        return "the offline tutor"
+    return _MODEL_NAMES.get(candidate.model, candidate.model)
 
 
 def _candidates(model: str, engine: Any) -> tuple[list[_Candidate], bool]:
@@ -391,14 +436,18 @@ def _record(
     first_token_at: float,
     agent: str = "tutor",
     remember: bool = True,
-) -> None:
-    """Best-effort trace, telemetry and memory; never affects the reply."""
+) -> Optional[str]:
+    """Best-effort trace, telemetry and memory; never affects the reply.
+
+    Returns the saved trace's id, or ``None`` when no trace was stored.
+    """
+    trace_id: Optional[str] = None
     ended_at = time.time()
     engine = "cloud" if candidate.provider == "gemini" else "ollama"
     try:
         from openjarvis.traces.collector import record_response_trace
 
-        record_response_trace(
+        trace = record_response_trace(
             getattr(state, "trace_store", None),
             query=query,
             result=answer,
@@ -408,6 +457,7 @@ def _record(
             started_at=started_at,
             ended_at=ended_at,
         )
+        trace_id = getattr(trace, "trace_id", None) or None
     except Exception:  # noqa: BLE001
         logger.debug("Tutor trace failed", exc_info=True)
 
@@ -446,15 +496,15 @@ def _record(
         except Exception:  # noqa: BLE001
             logger.debug("Tutor telemetry failed", exc_info=True)
 
-    if not remember:
-        return
-    _record_completed_exchange(
-        getattr(state, "memory_service", None),
-        query,
-        answer,
-        bus=bus,
-        source="server.tutor",
-    )
+    if remember:
+        _record_completed_exchange(
+            getattr(state, "memory_service", None),
+            query,
+            answer,
+            bus=bus,
+            source="server.tutor",
+        )
+    return trace_id
 
 
 async def _read_links(urls: list[str]) -> tuple[list[str], str, bool]:
@@ -523,6 +573,15 @@ async def _tutor_events(
     options: _Options,
 ) -> AsyncIterator[str]:
     started_at = time.time()
+    typed_now = options.typed[-1] if options.typed else ""
+    urgent = safety.support_reply(typed_now)
+    if urgent:
+        # Before anything that can fail, so it is shown whatever happens next.
+        yield _notice("support", safety.CRISIS_MESSAGE)
+        # These words are not for a search engine or a panel of experts.
+        options = replace(options, web_search="off", team=False)
+    elif options.study:
+        yield _sse("study", {"items": list(options.study)})
     chain, unsupported = await asyncio.to_thread(
         _candidates, model, getattr(state, "engine", None)
     )
@@ -544,7 +603,6 @@ async def _tutor_events(
     switch_reason: Optional[str] = (
         "The tutor works with Gemini and offline models only." if unsupported else None
     )
-    typed_now = options.typed[-1] if options.typed else ""
     links = tutor_browse.find_urls(typed_now) if options.web_search != "off" else []
     search_first = options.web_search in ("always", "deep") or bool(links)
     may_search = options.web_search == "auto"
@@ -557,21 +615,28 @@ async def _tutor_events(
 
     while True:
         candidate = chain[index]
+        if urgent and candidate.provider == "local":
+            # The small offline model ignores the danger rule in Hindi and Hinglish.
+            for line in (_meta_event(candidate), *_written_reply(urgent)):
+                yield line
+            return
         sees_images = True
         if candidate.provider == "local":
             sees_images = not has_images or (
                 await cloud_router.local_model_supports_images(candidate.model)
             )
         blind = has_images and not sees_images
-        if switch_reason is not None or blind:
+        if (switch_reason is not None or blind) and not urgent:
             if candidate.provider == "gemini":
                 code = "fallback_model"
-                notice = f"{switch_reason} Trying {candidate.model} instead."
+                notice = f"{switch_reason} Trying {_plain_name(candidate)} instead."
             else:
-                code = "fallback_local"
+                # The app puts a "Fix key" button on this one.
+                needs_key = primary_error and primary_error.code in _KEY_ERRORS
+                code = "fallback_key" if needs_key else "fallback_local"
                 notice = (
-                    f"Answering with the offline model {candidate.model} on this "
-                    "computer. It is less accurate, so check the working carefully."
+                    f"Answering with {_plain_name(candidate)} on this computer. It "
+                    "is less accurate, so check the working carefully."
                 )
                 if switch_reason is not None:
                     notice = f"{switch_reason} {notice}"
@@ -739,11 +804,17 @@ async def _tutor_events(
             if primary_error is None:
                 primary_error = info
             switch_reason = (
-                f"{candidate.model} could not answer because {_REASONS[info.code]}."
+                f"{_plain_name(candidate)} could not answer because "
+                f"{info.reason or _REASONS[info.code]}."
             )
             index = next_index
             continue
 
+        if urgent and not answer:
+            # Blocked or empty; "try rephrasing" would be the wrong thing to say.
+            for line in _written_reply(urgent):
+                yield line
+            return
         if checking and not answer:
             yield _sse("team", tutor_team.status(tutor_team.CHECKER, "failed"))
         if not answer and finish_reason != "blocked":
@@ -756,9 +827,11 @@ async def _tutor_events(
                 )
             )
             return
-        if answer:
+        trace_id: Optional[str] = None
+        # What someone says in distress is not kept in traces or memory.
+        if answer and not urgent:
             try:
-                await asyncio.to_thread(
+                trace_id = await asyncio.to_thread(
                     _record,
                     state,
                     candidate=candidate,
@@ -772,7 +845,10 @@ async def _tutor_events(
                 )
             except Exception:  # noqa: BLE001 — bookkeeping never breaks a reply
                 logger.debug("Tutor bookkeeping failed", exc_info=True)
-        yield _sse("done", {"finish_reason": finish_reason, "usage": usage})
+        yield _sse(
+            "done",
+            {"finish_reason": finish_reason, "usage": usage, "traceId": trace_id},
+        )
         return
 
 
@@ -862,6 +938,29 @@ async def upload_attachment(request: Request) -> dict[str, Any]:
         await form.close()
 
 
+@router.post("/key-check", dependencies=[Depends(require_trusted_origin)])
+async def check_key() -> dict[str, Any]:
+    """Whether Google accepts the saved Gemini key. Uses none of its quota."""
+    client = None
+    try:
+        api_key = await asyncio.to_thread(google_common.load_api_key)
+        if not api_key:
+            raise google_common.MissingAPIKeyError("GEMINI_API_KEY not set")
+        client = google_common.create_client(api_key)
+        await asyncio.wait_for(
+            client.aio.models.get(model=google_common.GOOGLE_FALLBACK_MODEL),
+            KEY_CHECK_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:
+        info = google_common.classify_error(exc)
+        google_common.log_failure(logger, "The Gemini key check failed", exc)
+        return {"ok": False, "code": info.code, "message": info.message}
+    finally:
+        if client is not None:
+            await google_common.close_client(client)
+    return {"ok": True, "code": "", "message": ""}
+
+
 @router.post("/chat", dependencies=[Depends(require_trusted_origin)])
 async def tutor_chat(body: TutorChatRequest, request: Request):
     """Stream a tutor reply as server-sent events."""
@@ -891,7 +990,7 @@ async def tutor_chat(body: TutorChatRequest, request: Request):
         ) from None
     options = _Options(
         web_search=body.webSearch if assistant.feature("web_search") else "off",
-        team=body.team and assistant.feature("expert_team"),
+        team=body.team and assistant.feature("expert_team") and not body.hintOnly,
         tutor=assistant.tutor,
         agent="tutor" if assistant.tutor else assistant.id,
         typed=tuple(
@@ -904,7 +1003,14 @@ async def tutor_chat(body: TutorChatRequest, request: Request):
     messages = await asyncio.to_thread(
         assistants.apply_identity, messages, assistant, getattr(state, "config", None)
     )
-    messages = await asyncio.to_thread(_with_reference_notes, messages, assistant)
+    messages, study = await asyncio.to_thread(
+        _with_reference_notes, messages, assistant
+    )
+    options = replace(options, study=study)
+    if body.hintOnly and not safety.support_reply(
+        options.typed[-1] if options.typed else ""
+    ):
+        messages = add_to_system(messages, _HINT_ONLY)
 
     return StreamingResponse(
         _guarded(_tutor_events(model, messages, query, state, options)),

@@ -15,6 +15,7 @@ import type {
   TeamProgress,
   TokenUsage,
   TutorChoices,
+  StudySource,
   WebSource,
 } from '../../types';
 
@@ -31,6 +32,8 @@ export interface SendTutorOptions {
   spoken?: boolean;
   /** Ask the way an earlier question did, instead of as the pills are now. */
   choices?: TutorChoices;
+  /** Ask for a hint, not a solution. */
+  hint?: boolean;
 }
 
 export type RetryResult =
@@ -64,6 +67,7 @@ export async function sendTutorMessage({
   files = [],
   spoken,
   choices,
+  hint,
 }: SendTutorOptions): Promise<ChatMessage | null> {
   const store = useAppStore.getState();
   if (!content || !model || store.streamState.isStreaming) return null;
@@ -77,7 +81,10 @@ export async function sendTutorMessage({
     files: files.length
       ? files.map(({ id, name, mime, size, kind }) => ({ id, name, mime, size, kind }))
       : undefined,
-    choices: choices ?? tutorChoices(useAppStore.getState().settings, spoken),
+    choices: {
+      ...(choices ?? tutorChoices(useAppStore.getState().settings, spoken)),
+      ...(hint ? { hint } : {}),
+    },
   };
   store.addMessage(convId, question);
 
@@ -186,6 +193,7 @@ async function streamReply(
   let content = '';
   let usage: TokenUsage | undefined;
   let finishReason: FinishReason | undefined;
+  let traceId: string | undefined;
   let error: MessageError | undefined;
   let answeredBy = model;
   let provider: string | undefined;
@@ -195,6 +203,7 @@ async function streamReply(
   let searching: string | undefined;
   let webSearches: string[] = [];
   let webSources: WebSource[] = [];
+  let studySources: StudySource[] | undefined;
   let team: TeamProgress[] = [];
   const { settings, adultConfirmed, activeAssistantId } = useAppStore.getState();
   const options = requestOptions(
@@ -241,6 +250,9 @@ async function streamReply(
         searching = undefined;
         webSources = mergeSources(webSources, event.items);
         store.patchMessage(convId, reply.id, { content, searching, webSources });
+      } else if (event.type === 'study') {
+        studySources = event.items;
+        store.patchMessage(convId, reply.id, { content, studySources });
       } else if (event.type === 'team') {
         const { type: _type, ...progress } = event;
         team = updateTeam(team, progress);
@@ -254,6 +266,7 @@ async function streamReply(
       } else if (event.type === 'done') {
         finishReason = event.finishReason;
         usage = event.usage;
+        traceId = event.traceId;
       } else {
         error = { code: event.code, message: event.message, retryable: event.retryable };
       }
@@ -283,12 +296,14 @@ async function streamReply(
     content,
     usage,
     finishReason,
+    traceId,
     error,
     stopped: stopped || undefined,
     notices: notices.length ? notices : undefined,
     searching: undefined,
     webSearches: webSearches.length ? webSearches : undefined,
     webSources: webSources.length ? webSources : undefined,
+    studySources,
     team: team.length ? team : undefined,
     telemetry: {
       engine: provider,

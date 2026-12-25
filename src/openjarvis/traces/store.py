@@ -252,9 +252,10 @@ class TraceStore:
         outcome: Optional[str] = None,
         since: Optional[float] = None,
         until: Optional[float] = None,
+        feedback: Optional[float] = None,
         limit: int = 100,
     ) -> List[Trace]:
-        """Query traces with optional filters."""
+        """Query traces with optional filters, newest first."""
         clauses: List[str] = []
         params: List[Any] = []
         if agent is not None:
@@ -272,6 +273,9 @@ class TraceStore:
         if until is not None:
             clauses.append("started_at <= ?")
             params.append(until)
+        if feedback is not None:
+            clauses.append("feedback = ?")
+            params.append(feedback)
         where = " AND ".join(clauses) if clauses else "1=1"
         sql = f"SELECT * FROM traces WHERE {where} ORDER BY started_at DESC LIMIT ?"
         params.append(limit)
@@ -352,6 +356,24 @@ class TraceStore:
         )
         self._conn.commit()
         return cursor.rowcount > 0
+
+    @_db_locked
+    def feedback_stats(self) -> dict[str, Any]:
+        """Counts of traces and thumbs feedback (score >= 0.5 is positive)."""
+        row = self._conn.execute(
+            "SELECT COUNT(*), COUNT(feedback), AVG(feedback), "
+            "SUM(CASE WHEN feedback >= 0.5 THEN 1 ELSE 0 END) FROM traces"
+        ).fetchone()
+        total, scored, mean, positive = row if row else (0, 0, None, 0)
+        scored = int(scored or 0)
+        positive = int(positive or 0)
+        return {
+            "total": int(total or 0),
+            "with_feedback": scored,
+            "mean_score": round(float(mean), 4) if mean is not None else 0.0,
+            "positive": positive,
+            "negative": scored - positive,
+        }
 
     @_db_locked
     def close(self) -> None:

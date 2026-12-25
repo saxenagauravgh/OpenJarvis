@@ -17,10 +17,14 @@ import {
   Loader2,
   ScrollText,
   Database,
+  FileText,
+  Library,
   Radar,
   UserCog,
+  PencilLine,
 } from 'lucide-react';
 import { ConversationList } from './ConversationList';
+import { modelName } from '../../lib/model-capabilities';
 import { useAppStore } from '../../lib/store';
 
 export function Sidebar() {
@@ -60,13 +64,16 @@ export function Sidebar() {
   const navItems = [
     { path: '/', icon: MessageSquare, label: 'Chat' },
     { path: '/dashboard', icon: BarChart3, label: 'Dashboard' },
-    { path: '/data-sources', icon: Database, label: developerMode ? 'Data Sources' : 'Study Material' },
+    { path: '/study', icon: Library, label: 'Study Material' },
+    { path: '/data-sources', icon: Database, label: 'Data Sources' },
+    { path: '/practice', icon: PencilLine, label: 'Practice' },
+    { path: '/worksheets', icon: FileText, label: 'Worksheets' },
     { path: '/assistants', icon: UserCog, label: 'Assistants' },
     { path: '/agents', icon: Bot, label: 'Agents' },
     { path: '/logs', icon: ScrollText, label: 'Logs' },
     { path: '/settings', icon: Settings, label: 'Settings' },
     { path: '/get-started', icon: Rocket, label: 'Get Started' },
-  ].filter((item) => developerMode || ['/', '/data-sources', '/assistants', '/settings'].includes(item.path));
+  ].filter((item) => developerMode || ['/', '/study', '/practice', '/worksheets', '/assistants', '/settings'].includes(item.path));
 
   return (
     <>
@@ -134,7 +141,8 @@ export function Sidebar() {
 
           {/* Model badge */}
           <button
-            onClick={() => setCommandPaletteOpen(true)}
+            onClick={() => (developerMode ? setCommandPaletteOpen(true) : navigate('/settings'))}
+            title={developerMode ? undefined : 'Change the AI model in Settings'}
             className="mx-3 mb-2 flex items-center gap-2 px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer"
             style={{
               background: 'var(--color-bg-secondary)',
@@ -156,7 +164,9 @@ export function Sidebar() {
               >
                 {deepResearch
                   ? 'Deep Research'
-                  : selectedModel || serverInfo?.model || 'Select model'}
+                  : developerMode
+                    ? selectedModel || serverInfo?.model || 'Select model'
+                    : `AI model: ${modelName(selectedModel) || 'none'}`}
               </span>
               {modelLoading && (
                 <span className="text-[10px] block text-left" style={{ color: 'var(--color-accent)' }}>
@@ -164,7 +174,7 @@ export function Sidebar() {
                 </span>
               )}
             </div>
-            {!modelLoading && (
+            {!modelLoading && developerMode && (
               <kbd
                 className="text-[10px] px-1.5 py-0.5 rounded font-mono"
                 style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-tertiary)' }}

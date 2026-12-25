@@ -16,9 +16,11 @@ import { ResearchTimeline } from './ResearchTimeline';
 import { rehypeCitations } from '../../lib/rehype-citations';
 import { XRayFooter } from './XRayFooter';
 import { SpeakMessageButton } from './SpeakMessageButton';
+import { FeedbackButtons } from './FeedbackButtons';
+import { ImproveAnswer } from './ImproveAnswer';
 import { MessageError, MessageNotices, MessageOutcome } from './MessageStatus';
 import { SettingActionCard } from './SettingActionCard';
-import { SearchStatus, SourceList, TeamStatus } from './WebProgress';
+import { SearchStatus, SourceList, StudySourceList, TeamStatus } from './WebProgress';
 import type { ChatMessage } from '../../types';
 import { useAppStore } from '../../lib/store';
 import { isFenceClosed, normalizeMathDelimiters, stripThinkTags } from '../../lib/message-text';
@@ -304,6 +306,7 @@ export function MessageBubble({ message, isLive = false, onRetry, onContinue }: 
       )}
 
       <SourceList sources={message.webSources} />
+      <StudySourceList sources={message.studySources} />
 
       {message.action && <SettingActionCard message={message} />}
       {message.error && (
@@ -319,6 +322,8 @@ export function MessageBubble({ message, isLive = false, onRetry, onContinue }: 
         <div className="flex items-center gap-2 mt-1.5">
           <CopyMessageButton content={cleanContent} />
           {!isLive && <SavePdfButton messageId={message.id} />}
+          {!isLive && <FeedbackButtons message={message} />}
+          {!isLive && message.rating === 'down' && <ImproveAnswer message={message} />}
           {!isLive && (
             <SpeakMessageButton messageId={message.id} content={cleanContent} />
           )}

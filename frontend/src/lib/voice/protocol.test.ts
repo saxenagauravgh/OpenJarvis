@@ -65,6 +65,9 @@ describe('parseServerMessage', () => {
     });
     expect(read({ type: 'searching', turnId: 't', query: '' })).toBeNull();
     expect(read({ type: 'sources', turnId: 't' })).toBeNull();
+    const items = [{ title: 'HC Verma', pages: [212] }];
+    expect(read({ type: 'study', turnId: 't', items })).toEqual({ type: 'study', turnId: 't', items });
+    expect(read({ type: 'study', turnId: 't', items: [] })).toBeNull();
   });
 
   it('ignores binary data', () => {

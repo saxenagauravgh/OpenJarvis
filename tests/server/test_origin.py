@@ -10,6 +10,7 @@ from fastapi import FastAPI, WebSocket  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
+from openjarvis.connectors.store import KnowledgeStore  # noqa: E402
 from openjarvis.core.config import JarvisConfig  # noqa: E402
 from openjarvis.server import upload_router  # noqa: E402
 from openjarvis.server.app import create_app  # noqa: E402
@@ -64,11 +65,14 @@ def client(tmp_path, monkeypatch):
 
     stored = []
 
-    class Store:
+    class Store(KnowledgeStore):
         def store(self, chunk, **kwargs):
             stored.append(chunk)
+            return super().store(chunk, **kwargs)
 
-    monkeypatch.setattr(upload_router, "_get_store", Store)
+    monkeypatch.setattr(
+        upload_router, "open_store", lambda: Store(tmp_path / "knowledge.db")
+    )
     cfg = JarvisConfig()
     cfg.analytics.enabled = False
     cfg.traces.enabled = False

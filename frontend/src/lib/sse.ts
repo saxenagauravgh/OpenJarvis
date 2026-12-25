@@ -4,10 +4,11 @@ import type {
   SSEEvent,
   TeamProgress,
   TokenUsage,
+  StudySource,
   WebSource,
 } from '../types';
 import { getBase, authHeaders, isLocalAuthFailure, LOCAL_LOCKED_MESSAGE, reportLocalServerLocked } from './api';
-import { safeSources, TEAM_MEMBERS, type WebSearchMode } from './chat/web';
+import { safeSources, safeStudySources, TEAM_MEMBERS, type WebSearchMode } from './chat/web';
 import { timeZoneHeaders } from './timezone';
 
 /**
@@ -85,6 +86,8 @@ export interface TutorChatRequest {
   webSearch: WebSearchMode;
   /** Have the expert team work on the reply. */
   team: boolean;
+  /** Give only a hint, not a solution. */
+  hintOnly?: boolean;
   /** Which assistant answers; the server's active one when left out. */
   assistant?: string;
 }
@@ -95,10 +98,11 @@ export type TutorEvent =
   | { type: 'notice'; code: string; message: string }
   | { type: 'searching'; query: string }
   | { type: 'sources'; items: WebSource[] }
+  | { type: 'study'; items: StudySource[] }
   | ({ type: 'team' } & TeamProgress)
   /** A settings change the tutor proposes; the user decides. */
   | { type: 'action'; setting: string; value: string }
-  | { type: 'done'; finishReason: FinishReason; usage?: TokenUsage }
+  | { type: 'done'; finishReason: FinishReason; usage?: TokenUsage; traceId?: string }
   | { type: 'error'; code: string; message: string; retryable: boolean };
 
 type TutorError = Extract<TutorEvent, { type: 'error' }>;
@@ -170,6 +174,10 @@ function parseTutorEvent({ event, data }: SSEEvent): TutorEvent | undefined {
       const items = safeSources(payload.items);
       return items.length ? { type: 'sources', items } : undefined;
     }
+    case 'study': {
+      const items = safeStudySources(payload.items);
+      return items.length ? { type: 'study', items } : undefined;
+    }
     case 'team': {
       const member = TEAM_MEMBERS.find((m) => m === payload.member);
       const status = (['working', 'done', 'failed'] as const).find((s) => s === payload.status);
@@ -186,6 +194,7 @@ function parseTutorEvent({ event, data }: SSEEvent): TutorEvent | undefined {
             ? payload.finish_reason
             : 'stop',
         usage: payload.usage ?? undefined,
+        traceId: typeof payload.traceId === 'string' && payload.traceId ? payload.traceId : undefined,
       };
     case 'error':
       return {

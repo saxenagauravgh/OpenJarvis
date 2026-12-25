@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Outlet, useNavigate } from 'react-router';
+import { Outlet } from 'react-router';
 import { ApprovalBell } from './ApprovalBell';
+import { ServerDownBanner } from './ServerDownBanner';
 import { Sidebar } from './Sidebar/Sidebar';
 import { SystemPulse } from './SystemPulse';
 import { useAppStore } from '../lib/store';
@@ -34,8 +35,6 @@ export function Layout() {
     };
   }, []);
 
-  const navigate = useNavigate();
-
   return (
     <div className="flex flex-col h-full w-full overflow-hidden relative" style={{ paddingTop: '3px' }}>
       <div className="hud-backdrop" aria-hidden="true" />
@@ -56,30 +55,7 @@ export function Layout() {
         </div>
       )}
 
-      {/* Health check banner */}
-      {apiReachable === false && (
-        <div
-          className="flex items-center gap-3 px-4 py-2 text-sm shrink-0"
-          style={{
-            background: 'color-mix(in srgb, var(--color-error) 8%, transparent)',
-            borderBottom: '1px solid color-mix(in srgb, var(--color-error) 15%, transparent)',
-            color: 'var(--color-text)',
-          }}
-        >
-          <span
-            className="w-1.5 h-1.5 rounded-full shrink-0"
-            style={{ background: 'var(--color-error)' }}
-          />
-          <span>Cannot reach OpenJarvis backend</span>
-          <button
-            onClick={() => navigate('/settings')}
-            className="text-sm underline cursor-pointer ml-auto shrink-0"
-            style={{ color: 'var(--color-accent)' }}
-          >
-            Change URL
-          </button>
-        </div>
-      )}
+      {apiReachable === false && <ServerDownBanner onBack={() => setApiReachable(true)} />}
 
       <div className="flex flex-1 min-h-0 relative z-10">
         <Sidebar />

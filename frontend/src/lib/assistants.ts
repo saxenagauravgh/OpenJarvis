@@ -178,17 +178,15 @@ export const canUndoFrom = (detail: { history?: unknown[] } | null | undefined):
 export interface Capabilities {
   webPills: boolean;
   expertTeam: boolean;
-  studyMaterial: boolean;
 }
 
 /** With no assistant known yet, behave like the built-in tutor. */
 export function capabilities(assistant: Pick<AssistantSummary, 'features'> | null | undefined): Capabilities {
-  if (!assistant) return { webPills: true, expertTeam: true, studyMaterial: true };
+  if (!assistant) return { webPills: true, expertTeam: true };
   const f = assistant.features;
   return {
     webPills: f.web_search === true,
     expertTeam: f.expert_team === true,
-    studyMaterial: f.study_material === true,
   };
 }
 

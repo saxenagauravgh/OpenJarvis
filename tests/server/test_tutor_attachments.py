@@ -401,7 +401,7 @@ def test_upload_failure_for_every_file_falls_back(client, gemini, ollama, monkey
 
     events = ask(client, messages=[user("q", file_id)])
 
-    assert events[1][1]["code"] == "fallback_local"
+    assert events[1][1]["code"] == "fallback_key"
     assert "Momentum" in ollama.calls[0]["messages"][-1].content
 
 

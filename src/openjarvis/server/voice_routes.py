@@ -16,6 +16,7 @@ Server to client: binary frames of 24 kHz mono PCM16LE and these JSON events:
 ``action``         ``{"turnId", "setting", "value"}`` (a proposal to confirm)
 ``searching``      ``{"turnId", "query"}``
 ``sources``        ``{"turnId", "items": [{"title", "url"}]}``
+``study``          ``{"turnId", "items": [{"title", "pages"}]}``, uploads searched
 ``interrupted``    ``{"turnId"}``
 ``turn_complete``  ``{"turnId"}``
 ``error``          ``{"code", "message", "retryable"}``
@@ -41,6 +42,7 @@ from openjarvis.engine import google_common
 from openjarvis.server import assistants, live_session
 from openjarvis.server.auth_middleware import authenticate_websocket
 from openjarvis.server.origin import connection_origin_allowed
+from openjarvis.server.tutor_knowledge import shelf_of
 
 logger = logging.getLogger("openjarvis.server.voice")
 
@@ -173,6 +175,7 @@ async def live_voice(websocket: WebSocket) -> None:
             web_search=start.get("webSearch") != "off"
             and assistant.feature("web_search"),
             tutor=assistant.tutor,
+            shelf=shelf_of(assistant.id),
             languages=assistant.languages,
             detail=_detail(start.get("detail")),
         )

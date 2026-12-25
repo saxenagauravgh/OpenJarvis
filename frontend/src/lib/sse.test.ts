@@ -124,6 +124,15 @@ describe('streamTutorChat', () => {
     ]);
   });
 
+  it('reads the trace id from done, and leaves it out when absent or null', async () => {
+    serve([frame('done', { finish_reason: 'stop', traceId: 'abc123' })]);
+    expect(await run()).toEqual([{ type: 'done', finishReason: 'stop', traceId: 'abc123' }]);
+    serve([frame('done', { finish_reason: 'stop', traceId: null })]);
+    expect((await run())[0]).toMatchObject({ type: 'done', traceId: undefined });
+    serve([done]);
+    expect((await run())[0]).toMatchObject({ type: 'done', traceId: undefined });
+  });
+
   it('ends at the first done or error', async () => {
     const failure = { code: 'quota', message: 'Quota used up.', retryable: false };
     serve([frame('error', failure) + frame('delta', { text: 'late' }) + done]);

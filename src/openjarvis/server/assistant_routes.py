@@ -15,6 +15,8 @@ from pydantic import BaseModel
 from openjarvis.server import assistant_maker, assistants
 from openjarvis.server.assistants import AssistantError
 from openjarvis.server.origin import require_trusted_origin
+from openjarvis.server.study_routes import forget_assistant
+from openjarvis.server.tutor_knowledge import shelf_of
 
 router = APIRouter(
     prefix="/v1/assistants",
@@ -163,6 +165,8 @@ async def undo(assistant_id: str) -> dict[str, Any]:
 @router.delete("/{assistant_id}", status_code=204)
 async def delete(assistant_id: str) -> Response:
     await _run(assistants.delete, assistant_id)
+    # A new assistant could get the same id, and must not find these files.
+    await forget_assistant(shelf_of(assistant_id))
     return Response(status_code=204)
 
 

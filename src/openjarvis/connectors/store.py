@@ -74,9 +74,13 @@ USING fts5(
     author,
     content='knowledge_chunks',
     content_rowid='rowid',
-    tokenize='porter unicode61'
+    tokenize="porter unicode61 categories 'L* N* Co Mn Mc'"
 );
 """
+
+# Letters with their vowel signs. ``\w`` alone, like the index before "Mn Mc"
+# was added above, cuts "न्यूटन" into न, य and टन, which match anything.
+SEARCH_WORD = re.compile(r"[\w\u0300-\u036f\u0900-\u0963\u0966-\u0dff]+")
 
 _CREATE_TRIGGERS = """
 CREATE TRIGGER IF NOT EXISTS knowledge_ai AFTER INSERT ON knowledge_chunks BEGIN
@@ -187,13 +191,31 @@ class KnowledgeStore(MemoryBackend):
         """Create tables, FTS virtual table, triggers and indexes."""
         self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.execute("PRAGMA foreign_keys=ON;")
+        self._drop_old_index()
         self._conn.executescript(
             _CREATE_MAIN_TABLE + _CREATE_FTS_TABLE + _CREATE_TRIGGERS
         )
+        if self._index_dropped:
+            self._conn.execute(
+                "INSERT INTO knowledge_fts(knowledge_fts) VALUES ('rebuild')"
+            )
         self._migrate_v1_columns()
         # Indexes reference the new columns, so they run after migrations.
         self._conn.executescript(_CREATE_INDEXES)
         self._conn.commit()
+
+    def _drop_old_index(self) -> None:
+        """Remove a search index made before words kept their vowel signs.
+
+        The index only repeats what ``knowledge_chunks`` holds, so it can be
+        made again from there; no document is touched.
+        """
+        row = self._conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name = 'knowledge_fts'"
+        ).fetchone()
+        self._index_dropped = row is not None and "Mn Mc" not in row["sql"]
+        if self._index_dropped:
+            self._conn.execute("DROP TABLE knowledge_fts")
 
     def _migrate_v1_columns(self) -> None:
         """Add v1 schema columns to pre-existing tables (idempotent)."""
@@ -347,6 +369,8 @@ class KnowledgeStore(MemoryBackend):
         author: Optional[str] = None,
         since: Optional[Union[datetime, str]] = None,
         until: Optional[Union[datetime, str]] = None,
+        doc_id: Optional[str] = None,
+        phrases: Optional[Iterable[str]] = None,
         **kwargs: Any,
     ) -> List[RetrievalResult]:
         """Search using FTS5 BM25 with optional column filters.
@@ -360,11 +384,18 @@ class KnowledgeStore(MemoryBackend):
         author:   Restrict to chunks authored by this person.
         since:    Exclude chunks whose timestamp is earlier than this value.
         until:    Exclude chunks whose timestamp is later than this value.
+        doc_id:   Restrict to the chunks of this document.
+        phrases:  Search for any of these, each word for word and in order,
+                  instead of for the single words of *query*.
         """
         # Callers pass ordinary text, not FTS5 expressions. Punctuation such
         # as apostrophes, hyphens and question marks is otherwise parsed as
         # query syntax and can turn a matching search into an empty result.
-        terms = re.findall(r"\w+", query)
+        if phrases is None:
+            terms = SEARCH_WORD.findall(query)
+        else:
+            split = (SEARCH_WORD.findall(phrase) for phrase in phrases)
+            terms = [" ".join(words) for words in split if words]
         if not terms:
             return []
         fts_query = " OR ".join(f'"{term}"' for term in terms)
@@ -397,6 +428,9 @@ class KnowledgeStore(MemoryBackend):
         if source_val is not None:
             filters.append("kc.source = ?")
             params.append(source_val)
+        if doc_id:
+            filters.append("kc.doc_id = ?")
+            params.append(doc_id)
         if doc_type_val is not None:
             filters.append("kc.doc_type = ?")
             params.append(doc_type_val)

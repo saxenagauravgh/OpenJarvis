@@ -63,10 +63,12 @@ function SetupFrame({ children }: { children: React.ReactNode }) {
             <Cpu size={32} />
           </div>
           <h1 className="text-2xl font-bold mb-1" style={{ color: 'var(--color-text)' }}>
-            Choose your inference source
+            Choose the offline model
           </h1>
           <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-            Nothing is installed, started, or downloaded until you confirm a choice.
+            Jarvis answers with Google Gemini once you add a free key. When Gemini cannot be
+            reached, this model answers instead. Nothing is installed, started, or downloaded
+            until you confirm a choice.
           </p>
         </div>
         <div
@@ -97,10 +99,11 @@ export function InferenceSourceChooser({
           <Cpu size={22} className="shrink-0 mt-0.5" style={{ color: 'var(--color-accent)' }} />
           <span>
             <span className="block text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
-              Local Ollama
+              On this computer (recommended)
             </span>
             <span className="block text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              Run models on this computer. Requires a separate confirmation before Ollama starts or a model downloads.
+              Uses the free program Ollama. Jarvis asks you once more before it starts or
+              downloads anything.
             </span>
           </span>
         </button>
@@ -113,10 +116,11 @@ export function InferenceSourceChooser({
           <Server size={22} className="shrink-0 mt-0.5" style={{ color: 'var(--color-accent)' }} />
           <span>
             <span className="block text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
-              OpenAI-compatible server
+              My own AI server
             </span>
             <span className="block text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              Connect to LM Studio, vLLM, SGLang, llama.cpp, MLX, or another compatible endpoint. Ollama stays off.
+              For experts: LM Studio, vLLM, SGLang, llama.cpp, MLX, or another
+              OpenAI-compatible server. Ollama stays off.
             </span>
           </span>
         </button>
@@ -143,9 +147,11 @@ function BackButton({ onClick, label = 'Back', disabled = false }: { onClick: ()
 export function InferenceRecoveryButton({
   recovering,
   onChange,
+  label = 'Choose another offline model',
 }: {
   recovering: boolean;
   onChange: () => void;
+  label?: string;
 }) {
   return (
     <button
@@ -159,7 +165,7 @@ export function InferenceRecoveryButton({
         background: 'var(--color-surface)',
       }}
     >
-      {recovering ? 'Stopping setup...' : 'Change inference source'}
+      {recovering ? 'Stopping setup...' : label}
     </button>
   );
 }

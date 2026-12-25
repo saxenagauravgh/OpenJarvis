@@ -3,7 +3,7 @@ import { Globe, Telescope, Users, type LucideIcon } from 'lucide-react';
 import { selectActiveAssistant, useAppStore } from '../../lib/store';
 import { capabilities } from '../../lib/assistants';
 
-function Pill({
+export function Pill({
   label,
   icon: Icon,
   on,

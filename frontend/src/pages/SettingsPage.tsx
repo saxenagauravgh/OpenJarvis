@@ -19,6 +19,8 @@ import {
   Brain,
   RefreshCw,
 } from 'lucide-react';
+import { TUTOR_MODELS } from '../lib/model-capabilities';
+import { ChatBackups } from '../components/ChatBackups';
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
@@ -290,6 +292,10 @@ const themeOptions: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
 
 export function SettingsPage() {
   const settings = useAppStore((s) => s.settings);
+  const developer = settings.developerMode;
+  const selectedModel = useAppStore((s) => s.selectedModel);
+  const setSelectedModel = useAppStore((s) => s.setSelectedModel);
+  const setKeyDialogOpen = useAppStore((s) => s.setKeyDialogOpen);
   const timeZones = useMemo(listTimeZones, []);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const conversations = useAppStore((s) => s.conversations);
@@ -475,7 +481,7 @@ export function SettingsPage() {
             )}
           </div>
           <p className="text-sm mt-2 max-w-2xl" style={{ color: 'var(--color-text-secondary)' }}>
-            App preferences — appearance, model defaults, keyboard shortcuts, and data management.
+            Change how Jarvis looks, sounds and answers.
           </p>
         </header>
 
@@ -500,7 +506,7 @@ export function SettingsPage() {
                 {settings.developerMode ? 'On' : 'Off'}
               </button>
             </SettingRow>
-            <SettingRow label="Theme" description="Choose how OpenJarvis looks">
+            <SettingRow label="Theme" description="Choose how Jarvis looks">
               <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--color-bg-secondary)' }}>
                 {themeOptions.map((opt) => {
                   const isActive = settings.theme === opt.value;
@@ -561,6 +567,43 @@ export function SettingsPage() {
             </SettingRow>
           </Section>
 
+          <Section title="Tutor">
+            <SettingRow
+              label="AI model"
+              description={
+                TUTOR_MODELS.find((model) => model.id === selectedModel)?.detail ??
+                `Using ${selectedModel}`
+              }
+            >
+              <select
+                aria-label="AI model"
+                value={selectedModel}
+                onChange={(e) => { setSelectedModel(e.target.value); showSaved(); }}
+                className="text-sm px-3 py-1.5 rounded-lg outline-none cursor-pointer"
+                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+              >
+                {!TUTOR_MODELS.some((model) => model.id === selectedModel) && (
+                  <option value={selectedModel}>{selectedModel}</option>
+                )}
+                {TUTOR_MODELS.map((model) => (
+                  <option key={model.id} value={model.id}>{model.name}</option>
+                ))}
+              </select>
+            </SettingRow>
+            <SettingRow label="Gemini key" description="Connects the tutor to Google Gemini">
+              <button
+                type="button"
+                onClick={() => setKeyDialogOpen(true)}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}
+              >
+                Change or test
+              </button>
+            </SettingRow>
+          </Section>
+
+          {developer && (
+            <>
           {/* Connection */}
           <Section title="Connection">
             <SettingRow label="Server status" description={serverInfo ? `${serverInfo.engine} / ${serverInfo.model}` : 'Not connected'}>
@@ -694,9 +737,11 @@ export function SettingsPage() {
               <ApiKeyInput keyName="ATLASCLOUD_API_KEY" placeholder="Atlas Cloud API key" />
             </SettingRow>
           </Section>
+            </>
+          )}
 
           {/* Tools */}
-          <Section title="Tools">
+          <Section title={developer ? 'Tools' : 'Web search'}>
             <SettingRow
               label="Web search"
               description="Let the tutor search the web. Searches send your question to free search engines (DuckDuckGo first)."
@@ -716,11 +761,15 @@ export function SettingsPage() {
                 {settings.webSearchEnabled ? 'On' : 'Off'}
               </button>
             </SettingRow>
+            {developer && (
             <SettingRow label="Tavily API key" description="Tavily key for web search tool">
               <ApiKeyInput keyName="TAVILY_API_KEY" placeholder="tvly-..." toolName="web_search" />
             </SettingRow>
+            )}
           </Section>
 
+          {developer && (
+            <>
           {/* Memory */}
           <Section title="Memory">
             <MemoryStatusRow status={memoryStatus} onRetry={() => { void refreshMemoryStatus(); }} />
@@ -843,6 +892,8 @@ export function SettingsPage() {
               />
             </SettingRow>
           </Section>
+            </>
+          )}
 
           {/* Speech */}
           <Section title="Speech">
@@ -927,6 +978,8 @@ export function SettingsPage() {
                 <option value="step">One step at a time</option>
               </select>
             </SettingRow>
+            {developer && (
+              <>
             <SettingRow label="Voice" description="Backend and voice used for spoken replies">
               <div className="flex items-center gap-2">
                 <span
@@ -959,7 +1012,9 @@ export function SettingsPage() {
                 </span>
               </div>
             </SettingRow>
-            {!speechBackendAvailable && speechBackendAvailable !== null && (
+              </>
+            )}
+            {developer && !speechBackendAvailable && speechBackendAvailable !== null && (
               <div className="text-xs mt-2 px-1" style={{ color: 'var(--color-text-tertiary)' }}>
                 Set up a speech backend to use voice input.
                 See the <a href="https://open-jarvis.github.io/OpenJarvis/user-guide/tools/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-accent)' }}>documentation</a> for details.
@@ -969,7 +1024,7 @@ export function SettingsPage() {
 
           {/* Data */}
           <Section title="Data">
-            <SettingRow label="Conversations" description={`${conversations.length} stored locally`}>
+            <SettingRow label="Conversations" description={`${conversations.length} saved on this Mac`}>
               <div className="flex gap-2">
                 <button
                   onClick={handleExport}
@@ -991,7 +1046,8 @@ export function SettingsPage() {
                 </button>
               </div>
             </SettingRow>
-            <SettingRow label="Clear all data" description="Permanently delete all conversations">
+            <ChatBackups />
+            <SettingRow label="Clear all data" description="Delete every chat. Earlier backups are kept">
               <button
                 onClick={handleClear}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer"
@@ -1008,6 +1064,8 @@ export function SettingsPage() {
             </SettingRow>
           </Section>
 
+          {developer && (
+            <>
           {/* Updates */}
           <Section title="Updates">
             <SettingRow label="Auto-update" description="Check for new desktop builds automatically every 30 minutes">
@@ -1040,12 +1098,14 @@ export function SettingsPage() {
               </button>
             </SettingRow>
           </Section>
+            </>
+          )}
 
           {/* About */}
           <Section title="About">
             <div className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
               <p className="mb-2">
-                <span className="font-semibold" style={{ color: 'var(--color-text)' }}>OpenJarvis</span> — Programming abstractions for on-device AI.
+                <span className="font-semibold" style={{ color: 'var(--color-text)' }}>OpenJarvis</span> — your Physics, Chemistry and Maths tutor.
               </p>
               <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                 Part of Intelligence Per Watt, a research initiative at Stanford SAIL.

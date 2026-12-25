@@ -1,0 +1,106 @@
+import { forwardRef, type ReactNode } from 'react';
+import type { Worksheet, WorksheetQuestion } from '../../lib/worksheets';
+import { MathText } from '../MathText';
+
+const TEXT = { color: 'var(--color-text)' };
+const SOFT = { color: 'var(--color-text-secondary)' };
+
+function Sheet({
+  sheet,
+  heading,
+  below,
+  children,
+}: {
+  sheet: Worksheet;
+  heading: string;
+  below: ReactNode;
+  children: (question: WorksheetQuestion) => ReactNode;
+}) {
+  return (
+    <>
+      <h1 className="text-lg font-semibold" style={TEXT}>
+        {heading} {sheet.number}: {sheet.title}
+      </h1>
+      <div className="mt-2 mb-6 text-sm" style={SOFT}>
+        {below}
+      </div>
+      <ol className="flex flex-col gap-5">
+        {sheet.questions.map((question, index) => (
+          <li key={question.id} className="sheet-question">
+            {question.subject !== sheet.questions[index - 1]?.subject && (
+              <h2 className="mb-3 text-sm font-semibold" style={TEXT}>
+                {question.subject}
+              </h2>
+            )}
+            <div className="flex gap-3 text-sm leading-relaxed" style={TEXT}>
+              <span className="w-6 shrink-0 text-right font-semibold">{question.number}.</span>
+              <div className="min-w-0 flex-1">{children(question)}</div>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
+/** What the student gets: questions with room to work, and no answers. */
+export const QuestionPaper = forwardRef<HTMLDivElement, { sheet: Worksheet; hidden?: boolean }>(
+  function QuestionPaper({ sheet, hidden }, ref) {
+    return (
+      <div ref={ref} hidden={hidden}>
+        <Sheet
+          sheet={sheet}
+          heading="Worksheet"
+          below={
+            <p>
+              Name: ______________________ &nbsp; Date: ______________ &nbsp; Marks: ______ /{' '}
+              {sheet.count}
+            </p>
+          }
+        >
+          {(question) => (
+            <>
+              <p className="whitespace-pre-wrap">{question.prompt}</p>
+              {question.options.map(({ letter, text }) => (
+                <p key={letter} className="mt-1">
+                  {letter}) {text}
+                </p>
+              ))}
+              <div className="sheet-space h-10" />
+              <p style={SOFT}>
+                Answer: ____________________ {question.unit}
+              </p>
+            </>
+          )}
+        </Sheet>
+      </div>
+    );
+  },
+);
+
+/** What the teacher keeps. */
+export const AnswerKey = forwardRef<HTMLDivElement, { sheet: Worksheet; hidden?: boolean }>(
+  function AnswerKey({ sheet, hidden }, ref) {
+    return (
+      <div ref={ref} hidden={hidden}>
+        <Sheet sheet={sheet} heading="Answer key for worksheet" below={<p>For the teacher</p>}>
+          {(question) => (
+            <>
+              <p style={SOFT}>{question.prompt}</p>
+              <p className="mt-1">
+                Answer: <strong>{question.answer}</strong>
+              </p>
+              <ol className="mt-1 list-decimal pl-5 flex flex-col gap-1" style={SOFT}>
+                {question.steps.map((step, index) => (
+                  <li key={index}>
+                    <MathText>{step}</MathText>
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
+        </Sheet>
+      </div>
+    );
+  },
+);

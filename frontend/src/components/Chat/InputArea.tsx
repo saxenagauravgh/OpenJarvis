@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Send, Square, Paperclip, Search, AudioLines } from 'lucide-react';
-import { WebPills } from './WebPills';
+import { Send, Square, Paperclip, Search, AudioLines, Lightbulb } from 'lucide-react';
+import { Pill, WebPills } from './WebPills';
 import { toast } from 'sonner';
 import { useAppStore, generateId, selectActiveAssistant } from '../../lib/store';
 import { assistantName } from '../../lib/assistants';
@@ -93,6 +93,8 @@ function modelSeesImages(model: string): boolean {
 
 export function InputArea() {
   const [input, setInput] = useState('');
+  // For the next question only: the answer after a hint should be an answer.
+  const [hintOnly, setHintOnly] = useState(false);
   const {
     items: attachments,
     addFiles,
@@ -116,6 +118,9 @@ export function InputArea() {
   const activeId = useAppStore((s) => s.activeId);
   const selectedModel = useAppStore((s) => s.selectedModel);
   const activeAssistant = useAppStore(selectActiveAssistant);
+  const canHint = !activeAssistant || activeAssistant.builtin;
+  const composerDraft = useAppStore((s) => s.composerDraft);
+  const setComposerDraft = useAppStore((s) => s.setComposerDraft);
   const streamState = useAppStore((s) => s.streamState);
   const messages = useAppStore((s) => s.messages);
   const speechEnabled = useAppStore((s) => s.settings.speechEnabled);
@@ -204,6 +209,21 @@ export function InputArea() {
     el.style.height = Math.min(el.scrollHeight, 200) + 'px';
   }, [input]);
 
+  // Text from a button elsewhere, after anything already typed.
+  useEffect(() => {
+    if (!composerDraft) return;
+    setInput((typed) => (typed.trim() ? `${typed.trimEnd()}\n\n${composerDraft}` : composerDraft));
+    setComposerDraft('');
+    // Once the text is in the box: go to its end, where the learner carries on.
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+      el.scrollTop = el.scrollHeight;
+    });
+  }, [composerDraft, setComposerDraft]);
+
   const stopStreaming = useCallback(() => {
     abortRef.current?.abort();
     abortTutorStream();
@@ -265,9 +285,10 @@ export function InputArea() {
     // Everything but Deep Research goes to the tutor route.
     if (!deepResearch) {
       const files = takeUploaded();
+      setHintOnly(false);
       const images = files.filter((file) => file.kind === 'image').length;
       if (images && !modelSeesImages(selectedModel)) {
-        toast.warning(`${selectedModel} may not be able to read images. Try gemini-2.5-flash.`);
+        toast.warning('The offline tutor may not be able to read images. Choose Fast or Stronger in Settings.');
       }
       const content =
         typed ||
@@ -282,6 +303,7 @@ export function InputArea() {
         content,
         files,
         spoken: spokenText !== undefined,
+        hint: canHint && hintOnly,
       });
     }
     const content = typed;
@@ -546,6 +568,8 @@ export function InputArea() {
     resetStream,
     deepResearch,
     live,
+    canHint,
+    hintOnly,
   ]);
 
   // ── Conversation mode: listen → send → speak → listen again ──────────
@@ -832,6 +856,15 @@ export function InputArea() {
             {conversationLabel}
           </button>
           <WebPills />
+          {canHint && !talking && !deepResearch && (
+            <Pill
+              label="Just a hint"
+              icon={Lightbulb}
+              on={hintOnly}
+              title={`Just a hint${hintOnly ? ': on' : ''}. Your next question gets a hint, not the solution, so you can solve it yourself.`}
+              onClick={() => setHintOnly(!hintOnly)}
+            />
+          )}
           {/* A small orb at the end of this row, while voice is in use. */}
           {(talking || ttsState !== 'idle') && (
             <button

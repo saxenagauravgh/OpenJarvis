@@ -1261,3 +1261,20 @@ export async function setInferenceSource(
 export const stageInferenceSource = (
   src: InferenceSource & { apiKey?: string },
 ): Promise<void> => setInferenceSource(src, { pending: true });
+
+// ---------------------------------------------------------------------------
+// Answer feedback
+// ---------------------------------------------------------------------------
+
+/**
+ * Rate a finished answer: 1 for helpful, 0 for not helpful. The server can
+ * overwrite a rating but not clear one.
+ */
+export async function sendFeedback(traceId: string, score: 0 | 1): Promise<void> {
+  const res = await apiFetch(`/v1/feedback`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trace_id: traceId, score, source: 'tutor_thumbs' }),
+  });
+  if (!res.ok) throw new Error(`Feedback failed (HTTP ${res.status})`);
+}
