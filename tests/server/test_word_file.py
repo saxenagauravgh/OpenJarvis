@@ -241,6 +241,7 @@ def test_a_question_can_be_a_picture():
     section = document.sections[0]
     room = section.page_width - section.left_margin - section.right_margin
     [picture] = document.inline_shapes
+    assert picture._inline.get("distL") == picture._inline.get("distR") == "0"
     assert picture.width < room - docx.shared.Cm(0.75)
 
 

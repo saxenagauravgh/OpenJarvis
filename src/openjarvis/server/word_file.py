@@ -425,6 +425,9 @@ def _picture(paragraph: Any, node: Any) -> None:
     except (binascii.Error, ValueError, OSError, UnrecognizedImageError):
         _write(paragraph, f"[{node.get('alt') or 'Picture'}]", frozenset({"italic"}))
         return
+    for side in "TBLR":
+        # LibreOffice adds a margin where none is given.
+        shape._inline.set(f"dist{side}", "0")
     if (node.get("width") or "").isdigit() and shape.width:
         # Pictures are sent sharper than they are shown.
         shown = Cm(int(node.get("width")) / _PIXELS_PER_CM)
