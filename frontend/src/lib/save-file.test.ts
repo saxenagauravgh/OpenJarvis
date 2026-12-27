@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '../types';
-import { answerBefore, canSaveFiles, titleFor } from './save-file';
+import { answerBefore, answersOf, canSaveFiles, titleFor } from './save-file';
 
 const message = (id: string, role: ChatMessage['role'], content: string): ChatMessage => ({
   id,
@@ -23,6 +23,29 @@ describe('titleFor', () => {
   it('is never empty', () => {
     expect(title('$$', 'x')).toBe('Notes from Jarvis');
     expect(titleFor([], 'a')).toBe('Notes from Jarvis');
+  });
+});
+
+describe('answersOf', () => {
+  it('has every answer with its question, but not the talk about saving', () => {
+    const offer = message('4', 'assistant', 'Press Save as Word to keep my last answer.');
+    offer.actions = [
+      { setting: 'save_answer', value: 'previous', status: 'applied', path: '/x', label: 'x' },
+    ];
+    const handout = message('6', 'assistant', LONG);
+    handout.actions = [{ ...offer.actions[0], value: 'this' } as never];
+    const chat = [
+      message('1', 'user', 'What is force?'),
+      message('2', 'assistant', LONG),
+      message('3', 'user', 'save it'),
+      offer,
+      message('5', 'user', 'now a handout on it'),
+      handout,
+    ];
+    expect(answersOf(chat)).toEqual([
+      { messageId: '2', question: 'What is force?' },
+      { messageId: '6', question: 'now a handout on it' },
+    ]);
   });
 });
 

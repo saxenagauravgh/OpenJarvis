@@ -7,10 +7,16 @@ import remarkMath from 'remark-math';
 import 'katex/dist/katex.min.css';
 // Chemical equations and units: \ce{...} and \pu{...}.
 import 'katex/contrib/mhchem';
-import { Copy, Check, FileDown, FileText, Image as ImageIcon, Printer } from 'lucide-react';
+import { Copy, Check, FileDown, FilePen, FileText, Image as ImageIcon, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 import { saveAsPdf } from '../../lib/export-pdf';
-import { announceSaved, canSaveFiles, saveAnswers, titleFor } from '../../lib/save-file';
+import {
+  announceSaved,
+  canSaveFiles,
+  saveAnswers,
+  titleFor,
+  type FileKind,
+} from '../../lib/save-file';
 import { AudioPlayer } from './AudioPlayer';
 import { ToolCallCard } from './ToolCallCard';
 import { ResearchTimeline } from './ResearchTimeline';
@@ -147,10 +153,10 @@ function ScrollTable({ node: _node, ...props }: any) {
 /** Save the answer in the user's folder, and print it. */
 function PaperButtons({ messageId }: { messageId: string }) {
   const [saving, setSaving] = useState(false);
-  const save = async () => {
+  const save = async (kind: FileKind) => {
     const title = titleFor(useAppStore.getState().messages, messageId);
     setSaving(true);
-    await announceSaved(saveAnswers(title, [{ messageId }]));
+    await announceSaved(saveAnswers(title, [{ messageId }], kind));
     setSaving(false);
   };
   const print = () => {
@@ -182,7 +188,7 @@ function PaperButtons({ messageId }: { messageId: string }) {
     <>
       <button
         type="button"
-        onClick={() => void save()}
+        onClick={() => void save('pdf')}
         disabled={saving}
         className={style}
         style={colour}
@@ -190,6 +196,17 @@ function PaperButtons({ messageId }: { messageId: string }) {
         aria-label="Save answer as PDF"
       >
         <FileDown size={14} />
+      </button>
+      <button
+        type="button"
+        onClick={() => void save('word')}
+        disabled={saving}
+        className={style}
+        style={colour}
+        title="Save as a Word file that you can edit"
+        aria-label="Save answer as Word"
+      >
+        <FilePen size={14} />
       </button>
       <button
         type="button"

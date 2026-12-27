@@ -6,6 +6,7 @@ import {
   saveAnswers,
   showSavedFile,
   titleFor,
+  type FileKind,
 } from '../../lib/save-file';
 import { useAppStore } from '../../lib/store';
 import { chooseStudyFolder, stopStudyFolder } from '../../lib/study-material';
@@ -108,15 +109,17 @@ function SaveCard({
     action.value === 'this' ? message.id : answerBefore(messages, message.id),
   );
   const title = useAppStore(({ messages }) => (id ? titleFor(messages, id) : ''));
-  const save = async () => {
+  const save = async (kind: FileKind) => {
     if (!id) throw new Error('There is no answer to save yet.');
     if (!canSaveFiles()) {
       await saveAsPdf(title, [{ messageId: id }]);
       return;
     }
-    const saved = await saveAnswers(title, [{ messageId: id }], action.path);
-    store({ ...action, status: 'applied', saved });
+    const saved = await saveAnswers(title, [{ messageId: id }], kind, action.path);
+    store({ ...action, kind, status: 'applied', saved });
   };
+  const asked: FileKind = action.kind === 'word' && canSaveFiles() ? 'word' : 'pdf';
+  const kinds: FileKind[] = canSaveFiles() ? ['pdf', 'word'] : ['pdf'];
 
   if (action.status === 'dismissed') return <Card text="Not saved" />;
   if (action.saved) {
@@ -130,10 +133,14 @@ function SaveCard({
   }
   return (
     <Card
-      text={`Save “${title}” as a PDF in ${action.label}`}
+      text={`Save “${title}” in ${action.label}`}
       note={action.note}
       choices={[
-        { name: 'Save', run: save, main: true },
+        ...kinds.map((kind) => ({
+          name: kind === 'word' ? 'Save as Word' : 'Save as PDF',
+          run: () => save(kind),
+          main: kind === asked,
+        })),
         { name: 'Not now', run: () => store({ ...action, status: 'dismissed' }) },
       ]}
     />

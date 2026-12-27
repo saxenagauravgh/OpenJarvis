@@ -35,9 +35,9 @@ from tests.server.test_tutor_routes import (  # noqa: E402, F401
 )
 
 #: Offered in every reply that may call functions.
-FILES = ["save_as_pdf", "follow_study_folder"]
+FILES = ["save_as_file", "follow_study_folder"]
 #: With web text or the experts' drafts in front of it.
-SAVE_ONLY = ["save_as_pdf"]
+SAVE_ONLY = ["save_as_file"]
 
 HIT = {
     "title": "JEE dates",

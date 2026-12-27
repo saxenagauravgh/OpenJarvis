@@ -13,7 +13,7 @@ It talks to the model itself (no server agent) and streams server-sent events:
 ``team``       ``{"member": "physics"|"chemistry"|"maths"|"solver"|"checker",
                "label", "status": "working"|"done"|"failed"}``
 ``action``     ``{"setting", "value", ...}`` (something to confirm: a changed
-               setting, a PDF to save, or a folder to follow)
+               setting, a file to save, or a folder to follow)
 ``delta``      ``{"text"}``
 ``notice``     ``{"code": "fallback_model"|"fallback_local"|"attachment_missing"|
                "search_failed"|"team_unavailable", "message"}``

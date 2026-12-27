@@ -225,10 +225,12 @@ export interface SettingAction {
   previous?: string;
 }
 
-/** An answer to save as a PDF: the one with this offer, or the one before. */
+/** An answer to save as a file: the one with this offer, or the one before. */
 export interface SaveAction {
   setting: 'save_answer';
   value: 'this' | 'previous';
+  /** What they asked for. Offers from before Word files say nothing. */
+  kind?: 'pdf' | 'word';
   status: 'proposed' | 'applied' | 'dismissed';
   /** The folder it goes to, in full and as a person would name it. */
   path: string;

@@ -1,6 +1,6 @@
 """What an assistant may offer to do with files, when the user asks for it.
 
-* Save an answer as a PDF in a folder of the user.
+* Save an answer as a PDF or Word file in a folder of the user.
 * Follow a folder of the user, as Study Material of an assistant.
 
 As with :mod:`tutor_settings`, the model only *proposes*. The app shows exactly
@@ -24,7 +24,7 @@ from openjarvis.server.tutor_knowledge import shelf_of
 
 logger = logging.getLogger("openjarvis.server.tutor")
 
-SAVE_TOOL = "save_as_pdf"
+SAVE_TOOL = "save_as_file"
 FOLDER_TOOL = "follow_study_folder"
 TOOLS = frozenset({SAVE_TOOL, FOLDER_TOOL})
 
@@ -48,7 +48,11 @@ _PLACE_SAID = re.compile(
 )
 _FOLDER_SAID = re.compile(r"\bfolders?\b|फ़ोल्डर|फ़ोल्डर|फोल्डर", re.IGNORECASE)
 _SAVE_SAID = re.compile(
-    r"\b(?:save|export|download|pdf)\b|सेव|पीडीएफ|डाउनलोड", re.IGNORECASE
+    r"\b(?:save|export|download|pdf|docx?)\b|सेव|पीडीएफ|डाउनलोड"
+    # "word" alone is as a rule a word whose meaning they ask for.
+    r"|\b(?:in|as|to|ms|microsoft)\s+word\b"
+    r"|\b(?:word|वर्ड)\s+(?:file|document|format|mein|फ़ाइल|फाइल|में)(?!\w)",
+    re.IGNORECASE,
 )
 _THAT_SAID = re.compile(
     r"\b(?:this|that|it|last|previous|above|isko|ise|isse|yeh|ye|usko)\b|इसे|इसको|यह|ये",
@@ -61,8 +65,8 @@ _LONG_ANSWER = 200
 #: For the reply that is written only after the model asked to save it.
 WRITE_FIRST = (
     "## This reply will be saved\n"
-    "The app is offering to save this reply as a PDF, so do not write about saving "
-    "or files. Write only what the PDF should hold, complete, starting with a title."
+    "The app is offering to save this reply as a file, so do not write about saving "
+    "or files. Write only what the file should hold, complete, starting with a title."
 )
 
 
@@ -107,11 +111,13 @@ def declarations(
         {
             "name": SAVE_TOOL,
             "description": (
-                "Offer to save an answer as a PDF file in a folder on the user's "
-                "computer. Call it whenever they ask to save, download or export, or "
-                "to make a file, a PDF, a document or a handout. Never say that you "
-                "cannot make or save files. Only PDF is possible: if they want "
-                "another kind, say so and offer the PDF. what: previous_answer for "
+                "Offer to save an answer as a PDF or Word file in a folder on the "
+                "user's computer. Call it whenever they ask to save, download or "
+                "export, or to make a file, a PDF, a Word document or a handout. "
+                "Never say that you cannot make or save files. kind: word if they ask "
+                "for Word, docx or a file they can edit, otherwise pdf. No other kind "
+                "is possible: if they want one, say so and offer these two. "
+                "what: previous_answer for "
                 "'save this', 'save it' or 'save that'; this_answer if they want "
                 "something new in the file: then write it completely first, and call "
                 "this after it. Give folder and inside only if they named a folder. "
@@ -124,6 +130,7 @@ def declarations(
                         "type": "STRING",
                         "enum": ["previous_answer", "this_answer"],
                     },
+                    "kind": {"type": "STRING", "enum": ["pdf", "word"]},
                     **_folder_arguments(),
                 },
                 "required": ["what"],
@@ -310,6 +317,7 @@ def propose_save(args: Mapping[str, Any], *, this: bool) -> Proposal:
 
     The offer always names the folder, and the file goes there and nowhere else.
     """
+    kind = "word" if args.get("kind") == "word" else "pdf"
     folder, note = saved_files.usual_folder(), ""
     if str(args.get("folder") or "").strip():
         chosen = _choose(args, for_saving=True)
@@ -321,12 +329,14 @@ def propose_save(args: Mapping[str, Any], *, this: bool) -> Proposal:
     action = {
         "setting": "save_answer",
         "value": "this" if this else "previous",
+        "kind": kind,
         "path": str(folder),
         "label": study_folder.shown(str(folder)),
         "note": note,
     }
-    # Beside a new answer nothing is said: it would end up in the PDF.
-    spoken = "" if this else f"Press Save to keep my last answer as a PDF. {note}"
+    # Beside a new answer nothing is said: it would end up in the file.
+    button = "Save as Word" if kind == "word" else "Save as PDF"
+    spoken = "" if this else f"Press {button} to keep my last answer. {note}"
     return Proposal(action, spoken.strip())
 
 

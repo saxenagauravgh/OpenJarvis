@@ -278,7 +278,7 @@ def test_length_finish_reason_and_server_defaults(client, gemini, ollama):
     assert declared == [
         "change_app_setting",
         "web_search",
-        "save_as_pdf",
+        "save_as_file",
         "follow_study_folder",
     ]
 

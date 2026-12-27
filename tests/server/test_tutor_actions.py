@@ -267,11 +267,28 @@ def test_a_folder_that_is_missing_is_said_on_the_card(client, gemini):
         ("Add the Tecbook folder in Downloads to your IIT agent", True),
         ("Write notes on optics and save as a PDF", False),
         ("What is torque?", False),
+        ("Save this in Word", True),
+        ("isko word file mein do", True),
+        ("इसे वर्ड में दो", True),
+        ("Make this a docx", True),
+        ("What does this word mean?", False),
+        ("इस वर्ड का मतलब क्या है?", False),
+        ("Explain this in words", False),
         ("How does a magnet save data on a disk?", False),
     ],
 )
 def test_requests_about_files_are_told_from_questions(typed, expected):
     assert tutor_actions.only_about_files(typed) is expected
+
+
+@pytest.mark.parametrize(
+    ("asked", "kind"),
+    [("word", "word"), ("pdf", "pdf"), ("excel", "pdf"), (None, "pdf")],
+)
+def test_the_offer_names_the_kind_of_file(home, asked, kind):
+    offer = tutor_actions.propose_save({"kind": asked}, this=False)
+    assert offer.action["kind"] == kind
+    assert f"Press Save as {'Word' if kind == 'word' else 'PDF'} to" in offer.spoken
 
 
 def test_only_saying_sure_saves_the_answer_before(client, gemini):

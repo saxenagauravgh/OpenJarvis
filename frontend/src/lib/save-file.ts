@@ -1,4 +1,4 @@
-/** Saving answers and worksheets as PDF files in the user's own folder. */
+/** Saving answers and worksheets as PDF or Word files in the user's own folder. */
 import { toast } from 'sonner';
 import type { ChatMessage } from '../types';
 import { apiFetch, isTauri } from './api';
@@ -10,8 +10,12 @@ import {
   type PrintableAnswer,
 } from './export-pdf';
 import { jsonAnswer } from './json-answer';
+import { wordPage } from './word-page';
 
 const FILES = '/v1/saved-files';
+
+/** A PDF looks as on screen; a Word file can be edited. */
+export type FileKind = 'pdf' | 'word';
 
 export interface SavedFile {
   name: string;
@@ -47,10 +51,18 @@ export async function pickFolder(title: string): Promise<string> {
 }
 
 /** *folder* is the full path of the folder for this file only; '' is the usual one. */
-const savePage = (title: string, prepare: () => HTMLElement | null, folder = '') =>
+const savePage = (
+  title: string,
+  prepare: () => HTMLElement | null,
+  kind: FileKind,
+  folder = '',
+) =>
   onPaper(async (): Promise<SavedFile> => {
     const root = prepare();
     if (!root) throw new Error('There is nothing to save here.');
+    if (kind === 'word') {
+      return post<SavedFile>('/word', { title, folder, page: await wordPage(root) });
+    }
     await imagesReady(root);
     const { invoke } = await import('@tauri-apps/api/core');
     const pdf = await invoke<ArrayBuffer>('page_pdf').catch((problem) => {
@@ -63,11 +75,15 @@ const savePage = (title: string, prepare: () => HTMLElement | null, folder = '')
     return jsonAnswer<SavedFile>(await apiFetch(FILES, { method: 'POST', body: form }));
   });
 
-export const saveAnswers = (title: string, answers: PrintableAnswer[], folder = '') =>
-  savePage(title, () => buildPrintRoot(document, title, answers), folder);
+export const saveAnswers = (
+  title: string,
+  answers: PrintableAnswer[],
+  kind: FileKind = 'pdf',
+  folder = '',
+) => savePage(title, () => buildPrintRoot(document, title, answers), kind, folder);
 
-export const savePart = (title: string, part: HTMLElement) =>
-  savePage(title, () => buildPartRoot(document, part));
+export const savePart = (title: string, part: HTMLElement, kind: FileKind = 'pdf') =>
+  savePage(title, () => buildPartRoot(document, part), kind);
 
 /** The first heading of an answer, or what was asked, as the name of its file. */
 export function titleFor(messages: ChatMessage[], messageId: string): string {
@@ -81,6 +97,15 @@ export function titleFor(messages: ChatMessage[], messageId: string): string {
 
 /** "You are welcome." is not what "save it" is about; "$v = u + at$" is. */
 const isRemark = (text: string) => text.trim().length < 80 && !/[$=#|*\d]/.test(text);
+
+/** The lesson of a chat, with what was asked: not the talk about saving it. */
+export const answersOf = (messages: ChatMessage[]): PrintableAnswer[] =>
+  messages.flatMap((message, index) => {
+    const asked = messages[index - 1];
+    const offer = message.actions?.some((a) => a.setting === 'save_answer' && a.value !== 'this');
+    if (message.role !== 'assistant' || offer) return [];
+    return [{ messageId: message.id, question: asked?.role === 'user' ? asked.content : undefined }];
+  });
 
 /** Which answer "save this" is about, when it is not the one that offers it. */
 export function answerBefore(messages: ChatMessage[], messageId: string): string | undefined {

@@ -1,7 +1,8 @@
-"""Saving answers and worksheets as PDF files in a folder of the user.
+"""Saving answers and worksheets as PDF or Word files in a folder of the user.
 
-The app makes the PDF and sends it here when the user presses a button; a model
-cannot. A file is always new: nothing on the disk is ever changed or replaced.
+The app sends the PDF, or the page a Word file is made from, when the user
+presses a button; a model cannot. A file is always new: nothing on the disk is
+ever changed or replaced.
 """
 
 from __future__ import annotations
@@ -39,6 +40,13 @@ _UNSAFE = re.compile(r'[\\/:*?"<>|$`~#%{}\x00-\x1f\u200b-\u200f\u202a-\u202e]+')
 
 class FolderRequest(BaseModel):
     path: str = Field(min_length=1, max_length=2000)
+
+
+class WordRequest(BaseModel):
+    title: str = Field("", max_length=1000)
+    #: The page as the app would print it.
+    page: str = Field(min_length=1, max_length=MAX_BYTES)
+    folder: str = Field("", max_length=2000)
 
 
 class ShowRequest(BaseModel):
@@ -91,11 +99,11 @@ def file_name(title: str) -> str:
     return name.strip(" .-_") or "Notes from Jarvis"
 
 
-def write_new(folder: Path, name: str, data: bytes) -> Path:
-    """Write *data* to a PDF that did not exist before."""
+def write_new(folder: Path, name: str, data: bytes, kind: str = "pdf") -> Path:
+    """Write *data* to a file that did not exist before."""
     for number in range(1, 1000):
         ending = "" if number == 1 else f" ({number})"
-        path = folder / f"{name}{ending}.pdf"
+        path = folder / f"{name}{ending}.{kind}"
         try:
             out = open(path, "xb")
         except FileExistsError:
@@ -104,7 +112,7 @@ def write_new(folder: Path, name: str, data: bytes) -> Path:
             with out:
                 out.write(data)
         except OSError:
-            # A full disk: half a PDF is worse than none.
+            # A full disk: half a file is worse than none.
             path.unlink(missing_ok=True)
             raise
         return path
@@ -140,9 +148,29 @@ def save(
         raise HTTPException(status_code=413, detail="This PDF is too large to save.")
     if not data.startswith(b"%PDF-"):
         raise HTTPException(status_code=415, detail="Only PDF files can be saved.")
+    return _keep(folder, title, data, "pdf")
+
+
+@router.post("/word")
+def save_as_word(body: WordRequest) -> dict[str, Any]:
+    """Save a page of the app as a Word file in *folder*, or in the usual one."""
+    try:
+        from openjarvis.server import word_file
+
+        data = word_file.make(body.title, body.page)
+    except Exception:  # noqa: BLE001 - whatever is in the page, say what to do
+        logger.warning("Could not make a Word file", exc_info=True)
+        raise HTTPException(
+            status_code=422,
+            detail="This could not be made into a Word file. Save it as a PDF instead.",
+        ) from None
+    return _keep(body.folder, body.title, data, "docx")
+
+
+def _keep(folder: str, title: str, data: bytes, kind: str) -> dict[str, Any]:
     try:
         place = _folder(folder)
-        path = write_new(place, file_name(title), data)
+        path = write_new(place, file_name(title), data, kind)
     except study_folder.FolderError as exc:
         raise HTTPException(
             status_code=409, detail=f"{exc} Choose another folder for your files."
@@ -155,7 +183,7 @@ def save(
             "Files and Folders.",
         ) from None
     except OSError:
-        logger.warning("Could not save a PDF", exc_info=True)
+        logger.warning("Could not save a file", exc_info=True)
         raise HTTPException(
             status_code=500, detail="The file could not be saved in that folder."
         ) from None

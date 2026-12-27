@@ -34,7 +34,7 @@ export function buildPrintRoot(
       `[data-message-id="${answer.messageId}"] [data-answer-content]`,
     );
     if (!rendered) continue;
-    if (answer.question) {
+    if (answer.question && answer.question.trim() !== title.trim()) {
       const question = doc.createElement('p');
       question.className = 'print-question';
       question.textContent = answer.question;

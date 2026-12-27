@@ -338,7 +338,7 @@ def test_configuration_is_built_by_the_server(client, gemini):
         "show_on_board",
         "change_app_setting",
         "read_study_material",
-        "save_as_pdf",
+        "save_as_file",
         "follow_study_folder",
         "web_search",
     ]
@@ -461,7 +461,7 @@ def test_files_and_folders_are_offered_aloud(client, gemini, tmp_path, monkeypat
         session = gemini.sessions[0]
         save = {"what": "this_answer"}
         # Nothing is on the board in this turn: it means the answer before.
-        session.push(tool("save_as_pdf", save, "a"))
+        session.push(tool("save_as_file", save, "a"))
         assert event(ws)["value"] == "previous"
         wait_until(lambda: len(session.responses) == 1)
         # The call ends one part of the turn, what is said about it the other.
@@ -470,7 +470,7 @@ def test_files_and_folders_are_offered_aloud(client, gemini, tmp_path, monkeypat
         assert event(ws)["type"] == "turn_complete"
         session.push(tool("show_on_board", {"markdown": "F = ma"}, "b"))
         assert event(ws)["type"] == "board"
-        session.push(tool("save_as_pdf", save, "c"))
+        session.push(tool("save_as_file", save, "c"))
         offer = event(ws)
         assert (offer["value"], offer["turnId"]) == ("this", 2)
         folder = {"folder": "tecbook", "inside": "Downloads"}

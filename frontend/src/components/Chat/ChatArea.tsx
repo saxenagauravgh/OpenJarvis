@@ -17,9 +17,15 @@ import {
 import { followUps, type FollowUp } from '../../lib/chat/follow-ups';
 import { FollowUps } from './FollowUps';
 import { toast } from 'sonner';
-import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X, FileDown, FileText } from 'lucide-react';
+import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X, FileDown, FilePen, FileText } from 'lucide-react';
 import { saveAsPdf } from '../../lib/export-pdf';
-import { announceSaved, canSaveFiles, saveAnswers } from '../../lib/save-file';
+import {
+  announceSaved,
+  answersOf,
+  canSaveFiles,
+  saveAnswers,
+  type FileKind,
+} from '../../lib/save-file';
 import { listConnectors } from '../../lib/connectors-api';
 
 function getGreeting(): string {
@@ -233,6 +239,16 @@ export function ChatArea() {
 
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
 
+  const saveChat = (kind: FileKind) => {
+    const answers = answersOf(messages);
+    const title = messages[0]?.content.slice(0, 60) || 'Tutor notes';
+    if (canSaveFiles()) {
+      void announceSaved(saveAnswers(title, answers, kind));
+      return;
+    }
+    void saveAsPdf(title, answers).catch(() => toast.error('Could not open the print dialog.'));
+  };
+
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
 
   return (
@@ -244,27 +260,25 @@ export function ChatArea() {
         {!isEmpty && !isCurrentChatStreaming && (
           <button
             type="button"
-            onClick={() => {
-              const answers = messages.flatMap((m, i) =>
-                m.role === 'assistant'
-                  ? [{ messageId: m.id, question: messages[i - 1]?.role === 'user' ? messages[i - 1].content : undefined }]
-                  : [],
-              );
-              const title = messages[0]?.content.slice(0, 60) || 'Tutor notes';
-              if (canSaveFiles()) {
-                void announceSaved(saveAnswers(title, answers));
-                return;
-              }
-              void saveAsPdf(title, answers).catch(() =>
-                toast.error('Could not open the print dialog.'),
-              );
-            }}
+            onClick={() => saveChat('pdf')}
             className="p-1.5 rounded-md transition-colors cursor-pointer"
             style={{ color: 'var(--color-text-tertiary)' }}
             title="Save this chat as PDF"
             aria-label="Save chat as PDF"
           >
             <FileDown size={16} />
+          </button>
+        )}
+        {!isEmpty && !isCurrentChatStreaming && canSaveFiles() && (
+          <button
+            type="button"
+            onClick={() => saveChat('word')}
+            className="p-1.5 rounded-md transition-colors cursor-pointer"
+            style={{ color: 'var(--color-text-tertiary)' }}
+            title="Save this chat as a Word file that you can edit"
+            aria-label="Save chat as Word"
+          >
+            <FilePen size={16} />
           </button>
         )}
         {developerMode && (

@@ -1,4 +1,4 @@
-"""PDFs that are saved in the user's folder: new files only, and only PDFs."""
+"""Files that are saved in the user's folder: only new ones, as PDF or Word."""
 
 from __future__ import annotations
 
@@ -188,3 +188,40 @@ def test_saved_answers_are_not_read_as_study_material(client, home, monkeypatch)
     save(client)
     assert Path(folder / "Laws of motion.pdf").exists()
     assert list(study_folder._look(folder).files) == ["book.pdf"]
+
+
+def save_word(client, page="<h1>Laws</h1><p>F = ma</p>", folder=""):
+    body = {"title": "Laws of motion", "page": page, "folder": str(folder)}
+    return client.post("/v1/saved-files/word", json=body)
+
+
+def test_a_word_file_goes_beside_the_pdf(client, home):
+    save(client)
+    answer = save_word(client).json()
+    assert answer == {"name": "Laws of motion.docx", "folder": "Documents/Jarvis"}
+    folder = home / "Documents" / "Jarvis"
+    assert (folder / "Laws of motion.docx").read_bytes().startswith(b"PK")
+    assert (folder / "Laws of motion.pdf").read_bytes() == PDF
+    assert save_word(client).json()["name"] == "Laws of motion (2).docx"
+    # It is Jarvis's own work, so it is not read as Study Material.
+    assert str(folder / "Laws of motion.docx") in saved_files.saved_here()
+
+
+def test_a_word_file_goes_to_the_folder_that_was_named(client, home):
+    (home / "Downloads" / "JEE").mkdir(parents=True)
+    answer = save_word(client, folder=home / "Downloads" / "JEE").json()
+    assert answer["folder"] == "Downloads/JEE"
+    assert (home / "Downloads" / "JEE" / answer["name"]).is_file()
+
+
+def test_a_page_that_word_cannot_hold_says_what_to_do(client, home, monkeypatch):
+    from openjarvis.server import word_file
+
+    def broken(title, page):
+        raise RecursionError
+
+    monkeypatch.setattr(word_file, "make", broken)
+    answer = save_word(client)
+    assert answer.status_code == 422
+    assert "Save it as a PDF instead" in answer.json()["detail"]
+    assert not (home / "Documents" / "Jarvis").exists()

@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '../../lib/store';
 import type { AppAction, ChatMessage, FolderAction, SaveAction } from '../../types';
 import { ActionCards } from './ActionCard';
@@ -40,12 +40,33 @@ const folder: FolderAction = {
 describe('ActionCards', () => {
   afterEach(() => {
     first.messages = before;
+    vi.unstubAllGlobals();
   });
+  const inTheMacApp = () => {
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Macintosh)' });
+  };
+  /** The button that stands out. */
+  const main = (html: string) =>
+    /<button[^>]*background:var\(--color-accent\)[^>]*>([^<]*)</.exec(html)?.[1];
 
   it('names the answer and the folder before anything is saved', () => {
-    expect(show(save)).toContain('Save “Optics” as a PDF in Documents/JEE');
-    expect(show({ ...save, value: 'previous' })).toContain('Save “Laws of motion” as a PDF');
+    expect(show(save)).toContain('Save “Optics” in Documents/JEE');
+    expect(show({ ...save, value: 'previous' })).toContain('Save “Laws of motion” in');
     expect(show({ ...save, note: 'I could not find it.' })).toContain('I could not find it.');
+  });
+
+  it('puts the kind of file that was asked for first, and offers the other', () => {
+    inTheMacApp();
+    expect(main(show(save))).toBe('Save as PDF');
+    expect(show(save)).toContain('>Save as Word<');
+    expect(main(show({ ...save, kind: 'word' }))).toBe('Save as Word');
+  });
+
+  it('offers Word only where the app can write files', () => {
+    const html = show({ ...save, kind: 'word' });
+    expect(main(html)).toBe('Save as PDF');
+    expect(html).not.toContain('Word');
   });
 
   it('says where the file is, and cannot save it twice', () => {
@@ -53,7 +74,7 @@ describe('ActionCards', () => {
     const html = show({ ...save, status: 'applied', saved });
     expect(html).toContain('Saved “Laws.pdf” in Documents/Jarvis');
     expect(html).toContain('Show in Finder');
-    expect(html).not.toContain('>Save<');
+    expect(html).not.toContain('>Save as');
   });
 
   it('says which folder, for whom, and what it takes the place of', () => {
@@ -64,7 +85,7 @@ describe('ActionCards', () => {
 
   it('shows every offer of a reply, and the one an old chat kept', () => {
     const html = show(save, folder);
-    expect(html).toContain('>Save<');
+    expect(html).toContain('>Save as PDF<');
     expect(html).toContain('>Apply<');
     const old = message('c', 'Shall I?');
     old.action = { setting: 'theme', value: 'dark', status: 'proposed' };

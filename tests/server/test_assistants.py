@@ -365,7 +365,7 @@ def test_web_search_off_assistant_never_searches(client, gemini, monkeypatch):
     tools = gemini.calls[-1]["config"].tools
     names = [f["name"] for t in tools or [] for f in t["function_declarations"]]
     # No search, and no app-settings tool outside the tutor.
-    assert names == ["save_as_pdf", "follow_study_folder"]
+    assert names == ["save_as_file", "follow_study_folder"]
 
 
 def test_team_is_ignored_without_the_feature(client, gemini):

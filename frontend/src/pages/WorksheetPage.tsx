@@ -1,21 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { ArrowLeft, FileDown, Printer } from 'lucide-react';
+import { ArrowLeft, FileDown, FilePen, Printer } from 'lucide-react';
 import { Marking } from '../components/Worksheets/Marking';
 import { AnswerKey, QuestionPaper } from '../components/Worksheets/Paper';
 import { printPart } from '../lib/export-pdf';
-import { announceSaved, canSaveFiles, savePart } from '../lib/save-file';
+import { announceSaved, canSaveFiles, savePart, type FileKind } from '../lib/save-file';
 import { getWorksheet, makeFollowUp, markWorksheet, type Worksheet } from '../lib/worksheets';
 
-const VIEWS = [
-  { id: 'paper', name: 'Question paper' },
-  { id: 'key', name: 'Answer key' },
+/** The two parts, and the start of their file names. */
+const PARTS = [
+  { id: 'paper', name: 'Question paper', file: 'Worksheet' },
+  { id: 'key', name: 'Answer key', file: 'Answer key' },
 ] as const;
 
-/** What goes on paper, and the start of its file name. */
-const PARTS = [
-  { id: 'paper', name: 'question paper', file: 'Worksheet' },
-  { id: 'key', name: 'answer key', file: 'Answer key' },
+const SAVES = [
+  { kind: 'pdf', name: 'PDF', does: 'Save as a PDF', Icon: FileDown },
+  { kind: 'word', name: 'Word', does: 'Save as a Word file that you can edit', Icon: FilePen },
 ] as const;
 
 /** One worksheet: look at it, print it, and mark it when it comes back. */
@@ -56,8 +56,8 @@ export function WorksheetPage() {
     if (part) void run(() => printPart(`${name} ${number}`, part));
   };
 
-  const save = (part: HTMLDivElement | null, name: string) => {
-    if (part) void run(() => announceSaved(savePart(`${name} ${number}`, part)));
+  const save = (part: HTMLDivElement | null, name: string, kind: FileKind) => {
+    if (part) void run(() => announceSaved(savePart(`${name} ${number}`, part, kind)));
   };
 
   return (
@@ -73,27 +73,32 @@ export function WorksheetPage() {
         )}
         {sheet && (
           <>
-            <div className="mb-4 flex flex-wrap items-center gap-2">
-              {canSaveFiles() &&
-                PARTS.map(({ id, name, file }) => (
+            <div className="mb-4 flex flex-col gap-2">
+              {PARTS.map(({ id, name, file }) => (
+                <div key={id} role="group" aria-label={name} className="flex flex-wrap items-center gap-2">
+                  <span className="w-32 text-sm" style={{ color: 'var(--color-text)' }}>
+                    {name}
+                  </span>
+                  {canSaveFiles() &&
+                    SAVES.map(({ kind, name: format, does, Icon }) => (
+                      <button
+                        key={kind}
+                        className="oj-btn"
+                        disabled={busy}
+                        title={does}
+                        onClick={() => save({ paper, key }[id].current, file, kind)}
+                      >
+                        <Icon size={14} aria-hidden /> {format}
+                      </button>
+                    ))}
                   <button
-                    key={id}
                     className="oj-btn"
                     disabled={busy}
-                    onClick={() => save({ paper, key }[id].current, file)}
+                    onClick={() => print({ paper, key }[id].current, file)}
                   >
-                    <FileDown size={14} aria-hidden /> Save the {name}
+                    <Printer size={14} aria-hidden /> Print
                   </button>
-                ))}
-              {PARTS.map(({ id, name, file }) => (
-                <button
-                  key={id}
-                  className="oj-btn"
-                  disabled={busy}
-                  onClick={() => print({ paper, key }[id].current, file)}
-                >
-                  <Printer size={14} aria-hidden /> Print the {name}
-                </button>
+                </div>
               ))}
               {!canSaveFiles() && (
                 <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
@@ -102,7 +107,7 @@ export function WorksheetPage() {
               )}
             </div>
             <div role="group" aria-label="Show" className="mb-3 flex gap-2">
-              {VIEWS.map(({ id, name }) => (
+              {PARTS.map(({ id, name }) => (
                 <button
                   key={id}
                   aria-pressed={view === id}
