@@ -72,16 +72,16 @@ const CLOSE_REASONS: Record<string, string> = {
 const workletUrl = (name: string) =>
   `${import.meta.env.BASE_URL ?? '/'}audio/${name}.worklet.js`;
 
-/**
- * Start a session. Call this directly from the click that asks for it: the
- * browser only lets audio start during a user gesture.
- */
 /** The server closes a stopped session itself, and well within this time. */
 const LAST_ANSWER_MS = 3000;
 /** The Standard voice needs the microphone too, so it is no way out. */
 export const MICROPHONE_REFUSED =
   'Jarvis may not use the microphone. Open System Settings, Privacy & Security, Microphone, turn on OpenJarvis, then press Talk again.';
 
+/**
+ * Start a session. Call this directly from the click that asks for it: the
+ * browser only lets audio start during a user gesture.
+ */
 export function startLiveSession(
   options: { history: LiveHistoryTurn[]; adultConfirmed: boolean; webSearch: 'auto' | 'off'; assistant?: string; detail?: 'full' | 'step' },
   callbacks: LiveSessionCallbacks,

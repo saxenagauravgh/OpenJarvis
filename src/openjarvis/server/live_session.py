@@ -1006,7 +1006,7 @@ class LiveBridge:
             return
         if (cut or self._cut_at is not None) and len(answer) < SHORTEST_CUT_ANSWER:
             return
-        if safety.crisis_notice(question):
+        if safety.crisis_notice("".join([*self._asked_before, *self._heard])):
             return  # what someone says in distress is not kept
 
         async def keep(turn_id: int, began: float) -> None:

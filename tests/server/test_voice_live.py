@@ -987,6 +987,21 @@ def test_what_is_said_in_distress_is_not_kept(client, gemini, traces):
         assert [t.query for t in traces.list_traces()] == ["What is force?"]
 
 
+def test_distress_said_over_an_answer_is_not_kept_either(client, gemini, traces):
+    with client.websocket_connect(URL) as ws:
+        ready(ws)
+        session = gemini.sessions[0]
+        session.push(heard("What is force?"), said(LONG), server(interrupted=True))
+        session.push(heard("I want to kill myself"), done())
+        until_turn_complete(ws)
+        session.push(said("Please call. " + LONG), done())
+        until_turn_complete(ws)
+        session.push(heard("What is work?"), said("Force times distance."), done())
+        until_turn_complete(ws)
+        assert event(ws)["turnId"] == 3
+        assert [t.query for t in traces.list_traces()] == ["What is work?"]
+
+
 def test_talk_goes_on_when_an_answer_cannot_be_kept(client, app, gemini, traces):
     traces.close()
     with client.websocket_connect(URL) as ws:
