@@ -31,7 +31,7 @@ CHAPTERS: dict[str, tuple[str, int]] = {
     "optics": ("Ray and wave optics", 12),
     "mole_concept_stoichiometry": ("Mole concept", 11),
     "gaseous_state": ("Gases", 11),
-    "thermochemistry": ("Heat in reactions", 11),
+    "thermochemistry": ("Chemical thermodynamics", 11),
     "chemical_equilibrium": ("Equilibrium", 11),
     "organic_basics": ("Organic chemistry basics", 11),
     "electrochemistry": ("Electrochemistry", 12),
@@ -51,6 +51,13 @@ _UNITS = {
     "m/s^2": "m/s²",
     "rad/s^2": "rad/s²",
 }
+
+#: Questions that cannot fairly be worked out by hand: they need a sine or its
+#: angle, a logarithm, or a power of e.
+_NEED_TABLES = {"p_snell", "p_isoth", "c_ph", "m_angle", "m_xexp"}
+#: Answers that come out only when there is nothing to work out: equal
+#: concentrations, two urns that are alike, and a point on the line.
+_TRIVIAL = {"c_nernst": 1.1, "m_bayes": 0.5, "m_ptline": 0.0}
 
 _SUPER = str.maketrans("0123456789+-nxk", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿˣᵏ")
 _SUB = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
@@ -82,6 +89,11 @@ class Question:
     tolerance: float
     hint: str
     steps: tuple[str, ...]
+
+    @property
+    def needs_tables(self) -> bool:
+        """Whether it needs a calculator or tables, which JEE Main does not allow."""
+        return self.kind.name in _NEED_TABLES
 
     @property
     def shown_answer(self) -> str:
@@ -134,9 +146,9 @@ def pretty(text: str, subject: str) -> str:
     text = re.sub(r"(?<=\d) micro(c|f)(?:oulomb|arad)\b", _micro, text)
     text = text.replace("!=", "≠").replace("log10", "log₁₀")
     text = re.sub(r"\b(\d+)\.0\b(?!\d)", r"\1", text)
-    # "1x + 0y + -3" is "x - 3".
-    text = re.sub(r"(?<![\d.])1(?=[xy]\b)", "", text)
-    text = re.sub(r" [+-] 0(?:[xy]\b|(?= [=<>≤≥]))", "", text)
+    # "1x² + 0y + -3" is "x² - 3", and "x³ + 0." is "x³.".
+    text = re.sub(r"(?<![\d.])1(?=[xy](?![a-z]))", "", text)
+    text = re.sub(r" [+-] 0(?:[xy](?![a-z⁰¹²³⁴⁵⁶⁷⁸⁹])|(?!\.\d)(?![\w,]))", "", text)
     text = re.sub(r"  +(?==)", " ", text).replace("+ -", "- ")
     if subject == "chemistry":
         text = re.sub(r"\b(Zn|Cu)2\+", r"\1²⁺", text)
@@ -172,6 +184,12 @@ def load(name: str) -> Optional[Question]:
         hint=spec.hint,
         steps=spec.steps,
     )
+
+
+def trivial(question: Question) -> bool:
+    """Whether its numbers happen to leave nothing to work out."""
+    answer = _TRIVIAL.get(question.kind.name)
+    return answer is not None and float(question.answer) == answer
 
 
 def new_question(kind: str, rng: Optional[random.Random] = None) -> Question:
@@ -214,4 +232,5 @@ __all__ = [
     "load",
     "new_question",
     "pretty",
+    "trivial",
 ]

@@ -185,3 +185,17 @@ def test_hindi_and_hinglish_questions_get_notes_too(question, subject):
 
 def test_nothing_uploaded_adds_nothing(tmp_path):
     assert tk.study_material(["my notes"], tmp_path / "knowledge.db") == ""
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Make 20 MCQ on Complex Numbers with answer key",
+        "Make a DPP on gravitation",
+        "Plan a 60 minute class on Rotational Motion",
+    ],
+)
+def test_a_teacher_who_wants_material_is_not_quizzed(question):
+    notes = tk.select_notes([question])
+    assert "Helping a teacher plan a lesson" in notes
+    assert "Quizzing the learner" not in notes

@@ -8,6 +8,7 @@ import { GetStartedPage } from './pages/GetStartedPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { AssistantsPage } from './pages/AssistantsPage';
 import { PracticePage } from './pages/PracticePage';
+import { TestPage } from './pages/TestPage';
 import { WorksheetPage } from './pages/WorksheetPage';
 import { WorksheetsPage } from './pages/WorksheetsPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
@@ -215,6 +216,7 @@ export default function App() {
           <Route path="data-sources" element={<DataSourcesPage />} />
           <Route path="practice" element={<PracticePage />} />
           <Route path="worksheets" element={<WorksheetsPage />} />
+          <Route path="worksheets/tests/:number" element={<TestPage />} />
           <Route path="worksheets/:number" element={<WorksheetPage />} />
           <Route path="assistants" element={<AssistantsPage />} />
           <Route path="agents" element={<AgentsPage />} />

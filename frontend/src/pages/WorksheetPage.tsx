@@ -1,11 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, FileDown, FilePen, Printer } from 'lucide-react';
 import { Marking } from '../components/Worksheets/Marking';
 import { AnswerKey, QuestionPaper } from '../components/Worksheets/Paper';
 import { printPart } from '../lib/export-pdf';
 import { announceSaved, canSaveFiles, savePart, type FileKind } from '../lib/save-file';
-import { getWorksheet, makeFollowUp, markWorksheet, type Worksheet } from '../lib/worksheets';
+import {
+  getWorksheet,
+  lastStudent,
+  makeFollowUp,
+  markWorksheet,
+  NO_MARKS,
+  rememberStudent,
+  type Marks,
+  type Worksheet,
+} from '../lib/worksheets';
 
 /** The two parts, and the start of their file names. */
 const PARTS = [
@@ -21,8 +30,10 @@ const SAVES = [
 /** One worksheet: look at it, print it, and mark it when it comes back. */
 export function WorksheetPage() {
   const number = Number(useParams().number);
+  /** How many questions the teacher asked for, right after making the sheet. */
+  const asked: number = useLocation().state?.asked ?? 0;
   const [sheet, setSheet] = useState<Worksheet | null>(null);
-  const [wrong, setWrong] = useState<number[]>([]);
+  const [marks, setMarks] = useState<Marks>(NO_MARKS);
   const [view, setView] = useState<'paper' | 'key'>('paper');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -43,21 +54,23 @@ export function WorksheetPage() {
   };
   const show = (next: Worksheet) => {
     setSheet(next);
-    setWrong(next.wrong ?? []);
+    setMarks(next.marks ?? NO_MARKS);
   };
 
   useEffect(() => {
     setSheet(null);
     setView('paper');
-    void run(async () => show(await getWorksheet(number)));
+    void run(async () => show(await getWorksheet(number, lastStudent())));
   }, [number]);
 
+  const titled = (name: string) => `${name} ${number} ${sheet?.title ?? ''}`.trim();
+
   const print = (part: HTMLDivElement | null, name: string) => {
-    if (part) void run(() => printPart(`${name} ${number}`, part));
+    if (part) void run(() => printPart(titled(name), part));
   };
 
   const save = (part: HTMLDivElement | null, name: string, kind: FileKind) => {
-    if (part) void run(() => announceSaved(savePart(`${name} ${number}`, part, kind)));
+    if (part) void run(() => announceSaved(savePart(titled(name), part, kind)));
   };
 
   return (
@@ -73,6 +86,13 @@ export function WorksheetPage() {
         )}
         {sheet && (
           <>
+            {asked > sheet.count && (
+              <p role="status" className="mb-4 text-sm" style={{ color: 'var(--color-text)' }}>
+                This sheet has {sheet.count} questions, not {asked}: Jarvis has no more for this
+                choice without repeating the same types too often. For more, add chapters or choose
+                Any level.
+              </p>
+            )}
             <div className="mb-4 flex flex-col gap-2">
               {PARTS.map(({ id, name, file }) => (
                 <div key={id} role="group" aria-label={name} className="flex flex-wrap items-center gap-2">
@@ -135,17 +155,22 @@ export function WorksheetPage() {
             </div>
             <Marking
               sheet={sheet}
-              wrong={wrong}
+              marks={marks}
               busy={busy}
-              onToggle={(n) =>
-                setWrong((now) =>
-                  now.includes(n) ? now.filter((m) => m !== n) : [...now, n].sort((a, b) => a - b),
-                )
+              onChange={setMarks}
+              onStudent={(student) =>
+                void run(async () => {
+                  show(await getWorksheet(number, student));
+                  rememberStudent(student);
+                })
               }
-              onSave={() => void run(async () => show(await markWorksheet(number, wrong)))}
+              onSave={() =>
+                void run(async () => show(await markWorksheet(number, sheet.student, marks)))
+              }
               onFollowUp={() =>
                 void run(async () => {
-                  const next = await makeFollowUp(number);
+                  const next = await makeFollowUp(number, sheet.student);
+                  rememberStudent(sheet.student);
                   navigate(`/worksheets/${next.number}`);
                 })
               }

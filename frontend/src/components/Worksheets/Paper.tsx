@@ -43,6 +43,20 @@ function Sheet({
   );
 }
 
+/** How to give the answers. A paper made before version 1.4 keeps the words it was printed with. */
+function Instructions({ questions }: { questions: WorksheetQuestion[] }) {
+  const tables = questions.some((question) => question.tables);
+  const older = questions.some((question) => question.tables === undefined);
+  return (
+    <p className="mt-2">
+      Give number answers as decimals to 3 significant figures, such as 10.7.{' '}
+      {older
+        ? 'You may use a calculator or tables.'
+        : `No calculator, as in JEE Main${tables ? ', except where a question says so' : ''}.`}
+    </p>
+  );
+}
+
 /** What the student gets: questions with room to work, and no answers. */
 export const QuestionPaper = forwardRef<HTMLDivElement, { sheet: Worksheet; hidden?: boolean }>(
   function QuestionPaper({ sheet, hidden }, ref) {
@@ -53,20 +67,22 @@ export const QuestionPaper = forwardRef<HTMLDivElement, { sheet: Worksheet; hidd
           heading="Worksheet"
           below={
             <>
+              {/* A letter and not a name, so that a photo of the paper gives nobody away. */}
               <p>
-                Name: ______________________ &nbsp; Date: ______________ &nbsp; Marks: ______ /{' '}
+                Student code: __________ &nbsp; Date: ______________ &nbsp; Right: ______ /{' '}
                 {sheet.count}
               </p>
-              <p className="mt-2">
-                Give number answers as decimals to 3 significant figures, such as 10.7. You may use
-                a calculator or tables.
-              </p>
+              {sheet.minutes && <p className="mt-2">Time: {sheet.minutes} minutes</p>}
+              <Instructions questions={sheet.questions} />
             </>
           }
         >
           {(question) => (
             <>
-              <p className="whitespace-pre-wrap">{question.prompt}</p>
+              <p className="whitespace-pre-wrap">
+                {question.prompt}
+                {question.tables && ' (You may use a calculator or tables here.)'}
+              </p>
               {question.options.map(({ letter, text }) => (
                 <p key={letter} className="mt-1">
                   {letter}) {text}
