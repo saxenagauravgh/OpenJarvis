@@ -362,10 +362,11 @@ def _without_frame(image: Image.Image) -> Image.Image:
 class _Ink:
     """The page as numbers, for cutting pictures out of it."""
 
-    def __init__(self, image: Image.Image, points: float) -> None:
+    def __init__(self, image: Image.Image, points: float, scanned: bool) -> None:
 
         self.gray = np.array(image)
         self.points = points
+        self.scanned = scanned
 
     def lift(self, box: Box, place: float) -> int:
         """The blank strip above *place*, where one question can be cut off."""
@@ -398,8 +399,11 @@ class _Ink:
             max(int(box.left), 0) : int(box.right),
         ]
         dark = piece < _INK
-        rows = _without_specks(dark.sum(axis=1))
-        columns = _without_specks(dark.sum(axis=0))
+        # On a scan one dark pixel in a line can be anything. On a typed page it
+        # can be the thin line of a blank to fill in.
+        least = 2 if self.scanned else 1
+        rows = _without_specks(dark.sum(axis=1), least)
+        columns = _without_specks(dark.sum(axis=0), least)
         if not len(rows) or not len(columns) or rows[-1] - rows[0] < _LEAST:
             return None
         piece = piece[
@@ -414,10 +418,12 @@ class _Ink:
         return Picture(out.getvalue(), round(piece.shape[1] * self.points, 1))
 
 
-def _without_specks(ink: np.ndarray) -> np.ndarray:
-    """The lines that have ink in them, without specks of dust at either end."""
-    # Two dark pixels in a line, as one can be anything.
-    lines = np.flatnonzero(ink > 1)
+def _without_specks(ink: np.ndarray, least: int) -> np.ndarray:
+    """The lines that have ink in them, without specks at either end.
+
+    A speck is dust, or a crumb of what stands beside the question.
+    """
+    lines = np.flatnonzero(ink >= least)
     parts = np.split(lines, np.flatnonzero(np.diff(lines) > _APART) + 1)
     while parts and len(parts[0]) and ink[parts[0]].sum() < _SPECK:
         parts.pop(0)
@@ -428,7 +434,8 @@ def _without_specks(ink: np.ndarray) -> np.ndarray:
 
 def _ink(source: Source, index: int, scanned: bool) -> _Ink:
     image, points = source.image(index)
-    return _Ink(_without_frame(_clean(image) if scanned else image), points)
+    whole = _without_frame(_clean(image) if scanned else image)
+    return _Ink(whole, points, scanned)
 
 
 def take_questions(

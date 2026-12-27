@@ -1030,7 +1030,10 @@ def _give_answers(
 
 
 def options_in(text: str) -> str:
-    """The names of the options in a question: "ABCD", "1234", or ""."""
+    """The names of the options in a question: "ABCD", "1234", or "".
+
+    One of the four may be missing: a scan often shows one as something else.
+    """
     for names in ("ABCD", "1234"):
         place, seen = 0, 0
         for name in names:
@@ -1038,9 +1041,8 @@ def options_in(text: str) -> str:
             match = re.search(
                 rf"(?:\({either}\)|(?<![\w.]){either}[).](?!\d))", text[place:]
             )
-            if not match:
-                break
-            place, seen = place + match.end(), seen + 1
+            if match:
+                place, seen = place + match.end(), seen + 1
         if seen >= 3:
             return names
     return ""

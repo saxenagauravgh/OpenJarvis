@@ -88,9 +88,11 @@ export function WorksheetPage() {
           <>
             {asked > sheet.count && (
               <p role="status" className="mb-4 text-sm" style={{ color: 'var(--color-text)' }}>
-                This sheet has {sheet.count} questions, not {asked}: Jarvis has no more for this
-                choice without repeating the same types too often. For more, add chapters or choose
-                Any level.
+                This sheet has {sheet.count} questions, not {asked}:{' '}
+                {sheet.questions.every((question) => question.pictures)
+                  ? 'your question bank has no more for this choice.'
+                  : 'Jarvis has no more for this choice without repeating the same types too often.'}{' '}
+                For more, add chapters or choose Any level.
               </p>
             )}
             <div className="mb-4 flex flex-col gap-2">

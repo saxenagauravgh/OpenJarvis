@@ -231,6 +231,19 @@ def test_a_picture_is_as_wide_as_it_was_shown():
     assert picture.width / picture.height == pytest.approx(1.5, abs=0.01)
 
 
+def test_a_question_can_be_a_picture():
+    cut = f'<img alt="Question 2" width="600" src="{png(1800, 300)}">'
+    document = made(SHEET.replace("<p>Find s.</p>", cut))
+    question = document.paragraphs[-1]
+    assert question._p.xpath("w:pPr/w:numPr") and question._p.xpath(".//pic:pic")
+    # Its number stands at the top, and there is room beside it on the line.
+    assert question._p.xpath("w:pPr/w:textAlignment/@w:val") == ["top"]
+    section = document.sections[0]
+    room = section.page_width - section.left_margin - section.right_margin
+    [picture] = document.inline_shapes
+    assert picture.width < room - docx.shared.Cm(0.75)
+
+
 @pytest.mark.parametrize(
     "source",
     [

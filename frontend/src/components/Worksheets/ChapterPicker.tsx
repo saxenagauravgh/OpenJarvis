@@ -1,4 +1,11 @@
-import type { PracticeChapter } from '../../lib/practice';
+export interface ChapterToPick {
+  topic: string;
+  name: string;
+  subject: string;
+  levels: { id: string }[];
+  /** Beside the name, such as "Class 11". */
+  note: string;
+}
 
 /** Chapters to tick, by subject. One without questions of the level is greyed. */
 export function ChapterPicker({
@@ -7,12 +14,12 @@ export function ChapterPicker({
   chosen,
   onChange,
 }: {
-  chapters: PracticeChapter[];
+  chapters: ChapterToPick[];
   level: string;
   chosen: string[];
   onChange: (topics: string[]) => void;
 }) {
-  const fits = (c: PracticeChapter) => !level || c.levels.some((l) => l.id === level);
+  const fits = (c: ChapterToPick) => !level || c.levels.some((l) => l.id === level);
   const subjects = [...new Set(chapters.map((c) => c.subject))];
   return (
     <>
@@ -67,7 +74,7 @@ export function ChapterPicker({
                     />
                     <span className="flex-1">{chapter.name}</span>
                     <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-                      {usable ? `Class ${chapter.class}` : 'None at this level'}
+                      {usable ? chapter.note : 'None at this level'}
                     </span>
                   </label>
                 );

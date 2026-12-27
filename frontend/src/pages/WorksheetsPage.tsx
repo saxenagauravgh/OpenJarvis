@@ -1,16 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { ClipboardList } from 'lucide-react';
+import { ClipboardList, Library } from 'lucide-react';
 import { toast } from 'sonner';
-import { ChapterPicker } from '../components/Worksheets/ChapterPicker';
 import { ConfirmButton } from '../components/Worksheets/ConfirmButton';
+import { NewSheet } from '../components/Worksheets/NewSheet';
 import { StudentPicker } from '../components/Worksheets/StudentPicker';
 import { TeachNext } from '../components/Worksheets/TeachNext';
 import { usePractice } from '../lib/practice';
+import { getBank, type Bank } from '../lib/question-bank';
 import { useAppStore } from '../lib/store';
 import {
   addStudent,
   askForQuestions,
+  getChapters,
   getOverview,
   howToTeach,
   lastStudent,
@@ -23,23 +25,12 @@ import {
   removeWorksheet,
   score,
   setTaught,
+  type Chapter,
   type Overview,
   type WeakChapter,
   type Worksheet,
 } from '../lib/worksheets';
 
-const LEVELS = [
-  { id: '', name: 'Any level' },
-  { id: 'easy', name: 'Easy' },
-  { id: 'medium', name: 'Medium' },
-  { id: 'hard', name: 'Harder (easy JEE Main)' },
-];
-const COUNTS = [5, 10, 15, 20, 30, 40];
-const FIELD = {
-  background: 'var(--color-input-bg)',
-  border: '1px solid var(--color-input-border)',
-  color: 'var(--color-text)',
-};
 const ROW = {
   background: 'var(--color-bg-secondary)',
   border: '1px solid var(--color-border)',
@@ -51,9 +42,8 @@ const day = (made: string) => new Date(`${made}T12:00`).toLocaleDateString();
 
 export function WorksheetsPage() {
   const { chapters, error: loadError, loadChapters } = usePractice();
-  const [chosen, setChosen] = useState<string[]>([]);
-  const [level, setLevel] = useState('');
-  const [count, setCount] = useState(10);
+  const [bank, setBank] = useState<Bank | null>(null);
+  const [all, setAll] = useState<Chapter[]>([]);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -103,13 +93,13 @@ export function WorksheetsPage() {
 
   useEffect(() => {
     void loadChapters();
-    void run(() => show(lastStudent()));
+    void run(async () => {
+      await show(lastStudent());
+      const [found, everyChapter] = await Promise.all([getBank(), getChapters()]);
+      setBank(found);
+      setAll(everyChapter);
+    });
   }, [loadChapters]);
-
-  // Chapters without questions of this level stay ticked, but do not count.
-  const topics = (chapters ?? [])
-    .filter((c) => chosen.includes(c.topic) && (!level || c.levels.some((l) => l.id === level)))
-    .map((c) => c.topic);
 
   return (
     <div className="flex-1 overflow-y-auto px-6 py-10">
@@ -184,66 +174,31 @@ export function WorksheetsPage() {
           </button>
         </section>
 
+        <section aria-label="My question bank" className="mb-8">
+          <h2 className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+            My question bank
+          </h2>
+          <p className="mt-1 mb-2 text-sm" style={SOFT}>
+            {bank?.ready
+              ? `${bank.ready} questions from your own papers are ready for worksheets.`
+              : 'Put your own question papers in, and make worksheets and follow-up sheets from them.'}
+          </p>
+          <button className="oj-btn" onClick={() => navigate('/worksheets/bank')}>
+            <Library size={14} aria-hidden /> {bank?.files.length ? 'Open it' : 'Add question papers'}
+          </button>
+        </section>
+
         {chapters && (
-          <>
-            <h2 className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
-              A new worksheet
-            </h2>
-            <p className="mt-1 mb-4 text-sm" style={SOFT}>
-              Choose chapters to get a question paper and an answer key with worked steps. They
-              suit Class 11&ndash;12 and easier JEE Main, not the hard part of JEE Main or JEE
-              Advanced. Another chapter, Class 10, Hindi, or questions from your own book? Ask
-              Jarvis in Chat or Talk for a worksheet, then press Save under the answer.
-            </p>
-            <ChapterPicker
-              chapters={chapters}
-              level={level}
-              chosen={chosen}
-              onChange={setChosen}
-            />
-            <div className="flex flex-wrap items-center gap-3 text-sm" style={SOFT}>
-              <label>
-                Level{' '}
-                <select
-                  value={level}
-                  onChange={(event) => setLevel(event.target.value)}
-                  className="rounded-lg px-2 py-1.5"
-                  style={FIELD}
-                >
-                  {LEVELS.map(({ id, name }) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Questions{' '}
-                <select
-                  value={count}
-                  onChange={(event) => setCount(Number(event.target.value))}
-                  className="rounded-lg px-2 py-1.5"
-                  style={FIELD}
-                >
-                  {COUNTS.map((n) => (
-                    <option key={n}>{n}</option>
-                  ))}
-                </select>
-              </label>
-              <button
-                className="ml-auto px-4 py-2 rounded-lg font-medium cursor-pointer disabled:opacity-50 disabled:cursor-default"
-                style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)' }}
-                disabled={busy || !topics.length}
-                onClick={() => open(makeWorksheet(topics, level, count, student), count)}
-              >
-                {!topics.length
-                  ? 'Choose a chapter first'
-                  : several
-                    ? `Make it for Student ${student}`
-                    : 'Make the worksheet'}
-              </button>
-            </div>
-          </>
+          <NewSheet
+            own={chapters}
+            bank={bank}
+            all={all}
+            busy={busy}
+            forStudent={several ? student : ''}
+            onMake={(topics, level, count, source) =>
+              open(makeWorksheet(topics, level, count, student, source), count)
+            }
+          />
         )}
 
         {overview && overview.tests.length > 0 && (

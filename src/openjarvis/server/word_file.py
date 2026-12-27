@@ -26,7 +26,8 @@ from lxml import html as lxml_html
 logger = logging.getLogger("openjarvis.server.tutor")
 
 _PICTURE = re.compile(r"^data:image/(?:png|jpeg);base64,([A-Za-z0-9+/=\s]+)$")
-_WIDEST = Cm(16)
+#: As wide as the text beside the number of a question.
+_WIDEST = Cm(15.8)
 #: How far each level of a list is moved in.
 _STEP = 0.75
 _PIXELS_PER_CM = 96 / 2.54
@@ -563,6 +564,8 @@ def _questions(document: Any, items: list[Any]) -> None:
         begin = len(body) - 1  # the last part of the body is the page's own layout
         paragraph = document.add_paragraph()
         _in_list(paragraph, number)
+        # The number stands at the top of a question that is a picture.
+        paragraph._p.get_or_add_pPr().append(_w("textAlignment", val="top"))
         _flow(document, asked, 1, paragraph)
         for made in body[begin : len(body) - 2]:
             if made.tag == qn("w:p"):

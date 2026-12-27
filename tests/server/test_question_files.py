@@ -54,6 +54,24 @@ def test_the_number_is_not_in_the_picture():
     assert first.question[0].width == alone.width
 
 
+def test_a_thin_blank_to_fill_in_is_no_speck():
+    page = Image.new("L", (800, 200), 255)
+    pixels = np.asarray(page).copy()
+    pixels[50:70, 50:300] = 0  # the question, and "____." after it
+    pixels[68:69, 340:440] = 0
+    pixels[66:69, 444:447] = 0
+    box = finder.Box(0, 0, 0, 800, 200)
+    typed, scanned = (
+        files._Ink(Image.fromarray(pixels), 0.36, scan).cut(box) for scan in (0, 1)
+    )
+    assert typed.width == pytest.approx((447 - 50 + 2 * files._ROOM) * 0.36, abs=1)
+    # On a scan so little ink can be anything, and a crumb is never kept.
+    assert scanned.width < typed.width
+    pixels[60:66, 700:706] = 0
+    again = files._Ink(Image.fromarray(pixels), 0.36, False).cut(box)
+    assert again.width == typed.width
+
+
 def test_a_question_can_go_on_in_the_next_column():
     rows = question(1, 40, 90) + question(2, 40, 700)[:3]
     rows += [(332, 90, "(A) 2 m"), (332, 106, "(B) 3 m"), (332, 122, "(C) 4 m")]

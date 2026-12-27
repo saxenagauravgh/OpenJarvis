@@ -130,6 +130,7 @@ def _new_question(cut, chapter: str, subject: str, level: str):
         asks_for = "number" if answer else "written"
     return NewQuestion(
         number=found.number,
+        page=found.boxes[0].page + 1,
         pictures=[(p.png, p.width) for p in cut.question],
         solution=[(p.png, p.width) for p in cut.solution],
         text=found.text,
@@ -222,10 +223,13 @@ def _start(
     data: bytes, name: Optional[str], level: str, chapter: str, subject: str
 ) -> dict[str, Any]:
     from openjarvis.practice.bank import LEVELS
+    from openjarvis.practice.questions import SUBJECTS
     from openjarvis.server import question_files as files
     from openjarvis.server.attachments import clean_name
 
     _known_chapter(chapter)
+    # The screen knows a subject by its name.
+    subject = next((id_ for id_, name_ in SUBJECTS.items() if name_ == subject), "")
     if level not in LEVELS:
         raise HTTPException(status_code=422, detail="There is no such level.")
     if len(data) > MAX_FILE_BYTES:
@@ -298,6 +302,7 @@ def _shown(question) -> dict[str, Any]:
         "id": question.id,
         "file": question.file,
         "number": question.number,
+        "page": question.page,
         "pictures": with_images(question.pictures),
         "solution": with_images(question.solution),
         "chapter": question.chapter,
@@ -499,7 +504,13 @@ def cut(id_: int, body: ByHand) -> dict[str, Any]:
         file = _found(bank.bank().file(id_), "file")
         question = bank.add_question(
             id_,
-            NewQuestion(body.number, cuts, chapter=file.chapter, level=file.level),
+            NewQuestion(
+                body.number,
+                cuts,
+                page=body.frames[0].page,
+                chapter=file.chapter,
+                level=file.level,
+            ),
         )
     return _shown(_found(question, "question"))
 

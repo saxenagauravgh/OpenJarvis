@@ -1144,6 +1144,7 @@
   #print-root .sheet-question { break-inside: avoid; }
   #print-root .sheet-question + .sheet-question { margin-top: 5mm; }
   #print-root .sheet-space { height: 22mm; }
+  #print-root .sheet-space--long { height: 60mm; }
   @page { margin: 16mm; }
 }
 

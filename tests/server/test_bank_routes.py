@@ -178,6 +178,10 @@ def test_a_question_can_be_cut_by_hand(client):
     frame = {"page": 1, "left": 0.05, "top": 0.09, "right": 0.9, "bottom": 0.18}
     new = client.post(url, json={"frames": [frame], "number": 9}).json()
     assert new["number"] == 9 and new["state"] == "new" and new["lacks"] == "answer"
+    shown = client.get(f"{BANK}/files/{file}").json()["questions"]
+    # In its place among the others of the first page.
+    assert [q["number"] for q in shown] == [1, 2, 3, 4, 9, 5, 6, 7, 8]
+    assert [q["page"] for q in shown] == [1] * 5 + [2] * 4
     first = client.get(f"{BANK}/files/{file}").json()["questions"][0]
     body = {"frames": [frame, frame], "question": first["id"], "solution": True}
     again = client.post(url, json=body).json()

@@ -9,6 +9,8 @@ import { AgentsPage } from './pages/AgentsPage';
 import { AssistantsPage } from './pages/AssistantsPage';
 import { PracticePage } from './pages/PracticePage';
 import { TestPage } from './pages/TestPage';
+import { QuestionBankPage } from './pages/QuestionBankPage';
+import { QuestionFilePage } from './pages/QuestionFilePage';
 import { WorksheetPage } from './pages/WorksheetPage';
 import { WorksheetsPage } from './pages/WorksheetsPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
@@ -216,6 +218,8 @@ export default function App() {
           <Route path="data-sources" element={<DataSourcesPage />} />
           <Route path="practice" element={<PracticePage />} />
           <Route path="worksheets" element={<WorksheetsPage />} />
+          <Route path="worksheets/bank" element={<QuestionBankPage />} />
+          <Route path="worksheets/bank/:file" element={<QuestionFilePage />} />
           <Route path="worksheets/tests/:number" element={<TestPage />} />
           <Route path="worksheets/:number" element={<WorksheetPage />} />
           <Route path="assistants" element={<AssistantsPage />} />

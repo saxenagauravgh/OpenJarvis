@@ -1,6 +1,7 @@
 import { forwardRef, type ReactNode } from 'react';
 import type { Worksheet, WorksheetQuestion } from '../../lib/worksheets';
 import { MathText } from '../MathText';
+import { Pictures } from '../QuestionBank/Pictures';
 
 const TEXT = { color: 'var(--color-text)' };
 const SOFT = { color: 'var(--color-text-secondary)' };
@@ -49,7 +50,9 @@ function Instructions({ questions }: { questions: WorksheetQuestion[] }) {
   const older = questions.some((question) => question.tables === undefined);
   return (
     <p className="mt-2">
-      Give number answers as decimals to 3 significant figures, such as 10.7.{' '}
+      {/* Questions from the teacher's files say themselves how to give the answer. */}
+      {questions.some((question) => !question.pictures) &&
+        'Give number answers as decimals to 3 significant figures, such as 10.7. '}
       {older
         ? 'You may use a calculator or tables.'
         : `No calculator, as in JEE Main${tables ? ', except where a question says so' : ''}.`}
@@ -79,16 +82,22 @@ export const QuestionPaper = forwardRef<HTMLDivElement, { sheet: Worksheet; hidd
         >
           {(question) => (
             <>
-              <p className="whitespace-pre-wrap">
-                {question.prompt}
-                {question.tables && ' (You may use a calculator or tables here.)'}
-              </p>
+              {question.pictures ? (
+                <Pictures pictures={question.pictures} label={`Question ${question.number}`} />
+              ) : (
+                <p className="whitespace-pre-wrap">
+                  {question.prompt}
+                  {question.tables && ' (You may use a calculator or tables here.)'}
+                </p>
+              )}
               {question.options.map(({ letter, text }) => (
                 <p key={letter} className="mt-1">
                   {letter}) {text}
                 </p>
               ))}
-              <div className="sheet-space h-10" />
+              <div
+                className={`sheet-space ${question.asksFor === 'written' ? 'sheet-space--long h-28' : 'h-10'}`}
+              />
               <p style={SOFT}>
                 Answer: ____________________ {question.unit}
               </p>
@@ -107,16 +116,20 @@ export const AnswerKey = forwardRef<HTMLDivElement, { sheet: Worksheet; hidden?:
       <div ref={ref} hidden={hidden}>
         <Sheet sheet={sheet} heading="Answer key for worksheet" below={
           <p>
-            For the teacher. Accept 3 significant figures, and exact answers of the same value: 32/3
-            for 10.67, or 10√3 for 17.32.
+            For the teacher.
+            {sheet.questions.some((question) => !question.pictures) &&
+              ' Accept 3 significant figures, and exact answers of the same value: 32/3 for 10.67, or 10√3 for 17.32.'}
           </p>
         }>
           {(question) => (
             <>
-              <p style={SOFT}>{question.prompt}</p>
+              {question.prompt && <p style={SOFT}>{question.prompt}</p>}
               <p className="mt-1">
-                Answer: <strong>{question.answer}</strong>
+                Answer: <strong>{question.answer || 'see the solution'}</strong>
               </p>
+              {question.solution && (
+                <Pictures pictures={question.solution} label={`Solution ${question.number}`} />
+              )}
               <ol className="mt-1 list-decimal pl-5 flex flex-col gap-1" style={SOFT}>
                 {question.steps.map((step, index) => (
                   <li key={index}>

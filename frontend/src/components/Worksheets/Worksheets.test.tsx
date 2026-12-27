@@ -2,7 +2,6 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/api', () => ({ apiFetch: vi.fn() }));
-import type { PracticeChapter } from '../../lib/practice';
 import {
   askForQuestions,
   byChapter,
@@ -20,8 +19,11 @@ import {
   type Worksheet,
   type WorksheetQuestion,
 } from '../../lib/worksheets';
-import { ChapterPicker } from './ChapterPicker';
+import { between } from '../QuestionBank/PageCutter';
+import { replaced, type Bank, type BankQuestion, type FileView } from '../../lib/question-bank';
+import { ChapterPicker, type ChapterToPick } from './ChapterPicker';
 import { Marking } from './Marking';
+import { chaptersInBank } from './NewSheet';
 import { AnswerKey, QuestionPaper } from './Paper';
 import { TeachNext } from './TeachNext';
 
@@ -101,6 +103,75 @@ it('puts answers and steps on the key, under the same number', () => {
   for (const n of [1, 2, 3]) expect(html).toMatch(new RegExp(`SECRET${n}.*STEP${n}`, 's'));
   // One heading for each subject.
   expect(html.match(/<h2/g)).toHaveLength(2);
+});
+
+const PICTURE = { src: 'data:image/png;base64,QUESTION', width: 240 };
+const SOLUTION = { src: 'data:image/png;base64,SOLUTION', width: 300 };
+const cut = (number: number, more: Partial<WorksheetQuestion> = {}) =>
+  question(number, {
+    id: `bank.${number}`,
+    prompt: '',
+    steps: [],
+    asksFor: 'choice',
+    unit: '',
+    pictures: [PICTURE],
+    solution: [SOLUTION],
+    ...more,
+  });
+
+it('prints questions from the bank as pictures, in their own size', () => {
+  const sheet = { ...SHEET, questions: [cut(1), cut(2, { asksFor: 'written', answer: '' })] };
+  const html = renderToStaticMarkup(<QuestionPaper sheet={sheet} />);
+  expect(html.match(/base64,QUESTION/g)).toHaveLength(2);
+  expect(html).toContain('width:240pt');
+  // Never the solution, and no rules for number answers that are not asked for.
+  expect(html).not.toMatch(/SOLUTION|SECRET|significant figures/);
+  expect(html).toContain('No calculator, as in JEE Main.');
+  expect(html).toContain('sheet-space--long');
+  const key = renderToStaticMarkup(<AnswerKey sheet={sheet} />);
+  expect(key.match(/base64,SOLUTION/g)).toHaveLength(2);
+  expect(key).toMatch(/SECRET1.*see the solution/s);
+  expect(key).not.toMatch(/QUESTION|significant figures/);
+});
+
+it('offers the chapters of the bank with what is ready', () => {
+  const bank: Bank = {
+    files: [],
+    ready: 3,
+    chapters: { optics: { main: 2, advanced: 1 }, waves: { board: 1 } },
+    working: null,
+  };
+  const all = ['optics', 'waves', 'vectors'].map((id) => ({
+    id,
+    name: id,
+    subject: 'Physics',
+    advancedOnly: false,
+    hasQuestions: true,
+  }));
+  const [optics, waves, ...others] = chaptersInBank(bank, all);
+  expect(others).toEqual([]);
+  expect(optics.levels.map(({ id }) => id)).toEqual(['main', 'advanced']);
+  expect([optics.note, waves.note]).toEqual(['3 questions', '1 question']);
+});
+
+it('keeps count while questions of a file are checked', () => {
+  const asked = { id: 5, state: 'new', lacks: 'answer' } as BankQuestion;
+  const file = { ready: 2, new: 3, lacking: 1, questions: [asked] } as FileView;
+  const answered = replaced(file, { ...asked, lacks: '' });
+  expect(answered).toMatchObject({ ready: 2, new: 3, lacking: 0 });
+  const allowed = replaced(answered, { ...asked, lacks: '', state: 'ready' });
+  expect(allowed).toMatchObject({ ready: 3, new: 2, lacking: 0 });
+  expect(allowed.questions[0].state).toBe('ready');
+});
+
+it('takes a frame from whichever corner it is drawn', () => {
+  expect(between(2, [0.6, 0.5], [0.1, 0.7])).toEqual({
+    page: 2,
+    left: 0.1,
+    top: 0.5,
+    right: 0.6,
+    bottom: 0.7,
+  });
 });
 
 const lost = (wrong: number[], skipped: number[] = [], reasons: Marks['reasons'] = {}): Marks => ({
@@ -215,15 +286,12 @@ it('counts what a test lost in each chapter', () => {
 });
 
 it('greys out a chapter that has nothing at the chosen level', () => {
-  const chapter = (topic: string, level: string): PracticeChapter => ({
+  const chapter = (topic: string, level: string): ChapterToPick => ({
     topic,
     name: topic,
-    class: 11,
     subject: 'Physics',
-    levels: [{ id: level, name: level }],
-    answered: 0,
-    correct: 0,
-    due: 0,
+    levels: [{ id: level }],
+    note: 'Class 11',
   });
   const html = renderToStaticMarkup(
     <ChapterPicker
@@ -276,7 +344,7 @@ it('leaves chapters without questions of its own to the AI, with a warning', () 
   ]);
   expect(html).toContain('3 lost in tests');
   expect(html).toContain('Ask for questions');
-  expect(html).toContain('AI answers can be wrong');
+  expect(html).toContain('its answers can be wrong');
   expect(html).not.toMatch(/Make the next sheet|Went wrong|0 of 0/);
 });
 

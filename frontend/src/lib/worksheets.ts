@@ -2,6 +2,7 @@
 import { apiFetch } from './api';
 import { jsonAnswer } from './json-answer';
 import type { PracticeQuestion } from './practice';
+import type { AsksFor, Picture } from './question-bank';
 
 export type Reason = 'concept' | 'calculation' | 'misread' | 'time';
 
@@ -60,13 +61,17 @@ export interface WorksheetLine {
   markedFor: string[];
 }
 
-export interface WorksheetQuestion extends PracticeQuestion {
+export interface WorksheetQuestion extends Omit<PracticeQuestion, 'asksFor'> {
+  asksFor: PracticeQuestion['asksFor'] | AsksFor;
   number: number;
   subject: string;
   answer: string;
   steps: string[];
   /** Needs a calculator or tables. Not known for papers made before version 1.4. */
   tables?: boolean;
+  /** Of a question from the teacher's own files, which has no *prompt*. */
+  pictures?: Picture[];
+  solution?: Picture[];
 }
 
 export interface Worksheet extends WorksheetLine {
@@ -100,7 +105,7 @@ export interface Chapter {
   subject: string;
   /** In the syllabus of JEE Advanced, but not of JEE Main. */
   advancedOnly: boolean;
-  /** Jarvis has questions of its own on it. */
+  /** Jarvis has questions of its own on it, or the question bank has. */
   hasQuestions: boolean;
 }
 
@@ -150,12 +155,16 @@ export const rememberStudent = (student: string) => localStorage.setItem(STUDENT
 /** Everything about one student: the papers, and what to teach next. */
 export const getOverview = (student: string) => send<Overview>(`?student=${student}`);
 
+/** Where the questions of a worksheet come from. */
+export type Source = 'jarvis' | 'bank';
+
 export const makeWorksheet = (
   topics: string[],
   level: string,
   count: number,
   student: string,
-) => send<Worksheet>('', 'POST', { topics, level, count, student });
+  source: Source = 'jarvis',
+) => send<Worksheet>('', 'POST', { topics, level, count, student, source });
 
 export const getWorksheet = (number: number, student: string) =>
   send<Worksheet>(`/${number}?student=${student}`);

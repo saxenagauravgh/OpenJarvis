@@ -36,6 +36,8 @@ PREFIX = "bank."
 AGAIN_EACH = 2
 AGAIN_LEAST = 3
 AGAIN_MOST = 10
+#: With fewer letters than this, two questions are not taken for the same one.
+TEXT_TO_COMPARE = 40
 
 _SUFFIXES = {
     "application/pdf": ".pdf",
@@ -60,8 +62,9 @@ class Picture:
 class BankQuestion:
     id: int
     file: int
-    #: As printed in the file.
+    #: As printed in the file, and the page on which it begins, from 1.
     number: int
+    page: int = 1
     pictures: list[Picture] = field(default_factory=list)
     solution: list[Picture] = field(default_factory=list)
     text: str = ""
@@ -132,6 +135,7 @@ class NewQuestion:
 
     number: int
     pictures: Sequence[tuple[bytes, float]]
+    page: int = 1
     solution: Sequence[tuple[bytes, float]] = ()
     text: str = ""
     chapter: str = ""
@@ -294,6 +298,7 @@ class QuestionBank:
             id=id_,
             file=file,
             number=new.number,
+            page=new.page,
             pictures=self._save_pictures(id_, "q", new.pictures),
             solution=self._save_pictures(id_, "s", new.solution),
             text=new.text,
@@ -313,6 +318,15 @@ class QuestionBank:
             if bank.file(file) is None:
                 return None
             question = self._add(bank, file, new)
+            bank.questions.remove(question)
+            place = (new.page, new.number)
+            before = [
+                index
+                for index, other in enumerate(bank.questions)
+                if other.file == file and (other.page, other.number) < place
+            ]
+            at = before[-1] + 1 if before else len(bank.questions)
+            bank.questions.insert(at, question)
             for other in bank.of_file(file):
                 other.missing = [n for n in other.missing if n != new.number]
             self._write(bank)
@@ -452,10 +466,13 @@ def choose(
     """*count* questions, shared fairly among the chapters.
 
     *used* names those that were given before, the newest first. They come back
-    only when there is no other, the oldest first.
+    only when there is no other, the oldest first. The same question may be in
+    several files: it comes once, and counts as given if one of them was.
     """
     rng = rng or random.Random()
-    ago = {name: turn for turn, name in reversed(list(enumerate(used)))}
+    questions = list(questions)
+    known = {question.name: _asked(question) for question in questions}
+    ago = {known.get(name): turn for turn, name in reversed(list(enumerate(used)))}
     by_chapter: dict[str, list[BankQuestion]] = {}
     for question in questions:
         if question.state == "ready" and question.chapter in chapters:
@@ -464,16 +481,27 @@ def choose(
     for found in by_chapter.values():
         rng.shuffle(found)
         # The best stands last, to be taken with pop.
-        found.sort(key=lambda q: ago.get(q.name, len(used)))
+        found.sort(key=lambda q: ago.get(known[q.name], len(used)))
     turn = sorted(by_chapter)
     rng.shuffle(turn)
-    chosen: list[BankQuestion] = []
+    chosen: dict[tuple[str, ...], BankQuestion] = {}
     while turn and len(chosen) < count:
         chapter = turn.pop(0)
-        chosen.append(by_chapter[chapter].pop())
-        if by_chapter[chapter]:
-            turn.append(chapter)
-    return [question.name for question in sorted(chosen, key=_place)]
+        while by_chapter[chapter]:
+            question = by_chapter[chapter].pop()
+            if known[question.name] not in chosen:
+                chosen[known[question.name]] = question
+                turn.append(chapter)
+                break
+    return [question.name for question in sorted(chosen.values(), key=_place)]
+
+
+def _asked(question: BankQuestion) -> tuple[str, ...]:
+    """The same for the same question in two files, as far as its text shows."""
+    text = "".join(question.text.split())
+    if len(text) < TEXT_TO_COMPARE:
+        return (question.name,)
+    return (text, question.answer)
 
 
 def choose_again(

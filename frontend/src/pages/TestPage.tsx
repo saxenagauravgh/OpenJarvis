@@ -259,9 +259,9 @@ export function TestPage() {
                   )}
                   {inChapters.some((c) => !c.hasQuestions) && (
                     <p className="mt-2 text-xs" style={SOFT}>
-                      Where you see &ldquo;Ask for questions&rdquo;, Jarvis has none of its own and
-                      the AI writes them. AI answers can be wrong: solve each question before you
-                      print it.
+                      There are no questions yet where you see &ldquo;Ask for questions&rdquo;. The AI writes some,
+          but its answers can be wrong: solve each question before you print it. Or add your own
+          papers to My question bank.
                     </p>
                   )}
                 </div>

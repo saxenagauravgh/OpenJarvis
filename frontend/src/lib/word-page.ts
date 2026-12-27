@@ -4,6 +4,7 @@
 const PAPER_WIDTH = 600;
 /** Pictures are sent larger than they are shown, so that they print sharp. */
 const SHARPER = 3;
+const PIXELS_PER_POINT = 96 / 72;
 
 /** The size to show a picture at: never wider than the paper. */
 export function sizeOnPaper(width: number, height: number, fill = false) {
@@ -49,6 +50,12 @@ export async function wordPage(root: HTMLElement): Promise<string> {
     if (!graph.parentElement?.closest('svg')) graph.replaceWith(graphAsImage(graph));
   });
   for (const image of root.querySelectorAll('img')) {
+    if (image.dataset.points) {
+      // A piece of a page: it is sharp, and has its size on paper.
+      const width = Math.round(Number(image.dataset.points) * PIXELS_PER_POINT);
+      image.setAttribute('width', String(Math.min(width, PAPER_WIDTH)));
+      continue;
+    }
     try {
       await image.decode();
       const fill = image.classList.contains('diagram-image--fill');
