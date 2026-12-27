@@ -7,10 +7,15 @@ Tesseract, which only has to find the question numbers and the answer key.
 from __future__ import annotations
 
 import io
+import os
 import re
+import shutil
 import statistics
+import subprocess
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import NamedTuple, Optional
 
 import numpy as np
@@ -56,6 +61,8 @@ _LETTER = 7.5
 _SPACE = 0.15
 #: A page with fewer words is not looked at more closely.
 _FEW_WORDS = 20
+#: "31.1fA=", where a scan has "31. If A =".
+_IF = re.compile(r"(?<![1-9])1f(?![a-z])|(?<=\d[.)])1f")
 _LABEL = re.compile(r"(?:Q\.?)?[\[(]?\d{1,3}[.)\]]+", re.IGNORECASE)
 
 
@@ -214,8 +221,9 @@ def _scanned_words(source: Source, index: int) -> Page:
     image, dpi = ocr._page_image(source.data, source.mime, index)
     image = _without_frame(_clean(image))
     read = ocr.words_of(_without_lines(image), dpi)
-    words = _without_watermark([Word(*word) for word in read])
-    page = Page(image.width, image.height, words)
+    words = [Word(_IF.sub("If", text), *place) for text, *place in read]
+    words = _without_watermark(words)
+    page = Page(image.width, image.height, words, scanned=True)
     _read_margins(image, dpi, page)
     if not dpi and words and not source.scale:
         # A photo or a screenshot: go by the size of its letters.
@@ -482,17 +490,110 @@ def _cut_page(source: Source, index: int, scanned: bool, cuts: Sequence[Cut]) ->
         into += filter(None, map(ink.cut, boxes))
 
 
-def cut_by_hand(source: Source, boxes: Sequence[Box]) -> list[Picture]:
-    """The parts of the pages that the user drew a frame around."""
+def _is_scan(source: Source, index: int) -> bool:
+    return source.mime != ocr.PDF_MIME or _printed_words(source.data, index) is None
+
+
+def page_picture(source: Source, index: int) -> tuple[bytes, int, int]:
+    """A page as a PNG, as it is before it is cut, with its width and height."""
+    image = _ink(source, index, _is_scan(source, index)).image
+    return ocr._encode(image, "PNG"), image.width, image.height
+
+
+def cut_by_hand(
+    source: Source, frames: Sequence[tuple[int, float, float, float, float]]
+) -> list[Picture]:
+    """The parts of the pages that the user drew a frame around.
+
+    A frame is the page and its left, top, right and bottom, as shares of the
+    width and height of the page.
+    """
     pictures = []
-    for box in boxes:
-        scanned = (
-            source.mime != ocr.PDF_MIME or _printed_words(source.data, box.page) is None
+    for index, left, top, right, bottom in frames:
+        ink = _ink(source, index, _is_scan(source, index))
+        width, height = ink.image.size
+        picture = ink.cut(
+            Box(index, left * width, top * height, right * width, bottom * height)
         )
-        picture = _ink(source, box.page, scanned).cut(box)
         if picture:
             pictures.append(picture)
     return pictures
+
+
+# ---------------------------------------------------------------------------
+# Files
+# ---------------------------------------------------------------------------
+
+_OFFICE = (
+    "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+    "/opt/homebrew/bin/soffice",
+    "/usr/local/bin/soffice",
+    r"C:\Program Files\LibreOffice\program\soffice.exe",
+)
+_OFFICE_SECONDS = 180
+
+
+def as_pages(data: bytes) -> tuple[bytes, str]:
+    """The file as a PDF or a picture, with its type, told by its content."""
+    from openjarvis.server.attachments import MAX_IMAGE_PIXELS, _image_mime
+
+    if not data:
+        raise NoQuestions("This file is empty.")
+    if mime := _image_mime(data[:16]):
+        try:
+            with Image.open(io.BytesIO(data)) as image:
+                pixels = image.width * image.height
+        except Exception as exc:
+            raise NoQuestions(
+                "This picture could not be opened. It may be damaged."
+            ) from exc
+        if pixels > MAX_IMAGE_PIXELS:
+            raise NoQuestions("This picture has too many pixels. Resize it first.")
+        return data, mime
+    if data.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-"):
+        return data, ocr.PDF_MIME
+    # A Word file is a ZIP, and an older one an OLE file.
+    if data.startswith((b"PK\x03\x04", b"\xd0\xcf\x11\xe0")):
+        return _word_as_pdf(data), ocr.PDF_MIME
+    raise NoQuestions("Jarvis can take questions from a PDF, a picture or a Word file.")
+
+
+def _word_as_pdf(data: bytes) -> bytes:
+    """A Word file as PDF, with LibreOffice if it is on this computer."""
+    office = shutil.which("soffice") or next(
+        (path for path in _OFFICE if os.path.isfile(path)), None
+    )
+    advice = NoQuestions(
+        "Open this Word file, save it as a PDF, and add the PDF here. Then the "
+        "formulas stay as they are."
+    )
+    if office is None:
+        raise advice
+    suffix = ".docx" if data.startswith(b"PK") else ".doc"
+    with tempfile.TemporaryDirectory(prefix="jarvis-questions-") as folder:
+        place = Path(folder)
+        (place / f"questions{suffix}").write_bytes(data)
+        try:
+            subprocess.run(
+                [
+                    office,
+                    # Its own settings, so that an open LibreOffice is no obstacle.
+                    f"-env:UserInstallation={(place / 'settings').as_uri()}",
+                    "--headless",
+                    "--convert-to",
+                    "pdf:writer_pdf_Export",
+                    "--outdir",
+                    folder,
+                    str(place / f"questions{suffix}"),
+                ],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=_OFFICE_SECONDS,
+                check=False,
+            )
+            return (place / "questions.pdf").read_bytes()
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise advice from exc
 
 
 __all__ = [
@@ -501,7 +602,9 @@ __all__ = [
     "NoQuestions",
     "Picture",
     "Source",
+    "as_pages",
     "cut_by_hand",
     "open_source",
+    "page_picture",
     "take_questions",
 ]

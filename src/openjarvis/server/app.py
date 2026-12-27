@@ -24,6 +24,7 @@ from openjarvis.server.analytics_routes import (
 )
 from openjarvis.server.api_routes import include_all_routes
 from openjarvis.server.assistant_routes import router as assistant_router
+from openjarvis.server.bank_routes import router as bank_router
 from openjarvis.server.chat_backup import router as chat_backup_router
 from openjarvis.server.comparison import comparison_router
 from openjarvis.server.connectors_router import create_connectors_router
@@ -538,6 +539,7 @@ def create_app(
     app.include_router(chat_backup_router)
     app.include_router(practice_router)
     app.include_router(worksheet_router)
+    app.include_router(bank_router)
     app.include_router(saved_files_router)
     app.include_router(study_router)
     app.include_router(assistant_router)

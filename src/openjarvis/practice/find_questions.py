@@ -17,7 +17,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
-from itertools import pairwise
+from itertools import groupby, pairwise
 from typing import NamedTuple, Optional
 
 #: Stands for a mark in the margin that could not be read.
@@ -49,6 +49,8 @@ class Page:
     width: float
     height: float
     words: list[Word]
+    #: Read from a picture, so that letters can be mistaken for others.
+    scanned: bool = False
 
 
 @dataclass(slots=True)
@@ -111,6 +113,10 @@ _STYLES = {
     " ": r"(\d{1,3})(?= [^\d\s=+\-−×/.,])",
 }
 _LABELS = {style: re.compile(rule, re.IGNORECASE) for style, rule in _STYLES.items()}
+#: A Q that a scan shows as a bracket or a digit.
+_MISREAD = re.compile(r"[\[(]?\d(?:\.\s?)?([1-9]\d{0,2})\s?[.:)\]]")
+_ENOUGH_LABELS = 3
+_NO_NUMBER = 50
 #: Only a number, without a dot or bracket, needs a longer chain to be believed.
 _FEWEST = {" ": 5}
 
@@ -148,6 +154,7 @@ _RANGE = re.compile(r"(\d{1,3})\s?(?:to|and|&|-|–|—)\s?(?:q\S*\s?)?(\d{1,3})
 _PAGE_NUMBER = re.compile(r"\W*(?:page|pg|p)?\W*\d{1,4}\W*(?:(?:of|/)\s?\d+\W*)?", re.I)
 _HEADING_WORDS = 9
 _FEWEST_IN_KEY = 5
+_FEWEST_NUMBERS = 4
 #: With more headings like "Solution", each belongs to one question.
 _MOST_SOLUTION_PARTS = 5
 
@@ -408,7 +415,31 @@ class _Layout:
             if number:
                 box = _span(row, 0, match.end())
                 found.append(_Label(index, number, box[0], box[2], match.end()))
+        if style == "Q" and len(found) >= _ENOUGH_LABELS:
+            found = sorted([*found, *self._misread(found)])
         return found
+
+    def _misread(self, labels: Sequence[_Label]) -> Iterable[_Label]:
+        """Rows in line with "Q48" that begin like "(249." for "Q49"."""
+        rows = {label.row for label in labels}
+        near = self.pages[0].width * _ALIGNED / 3
+        lefts = sorted({round(label.left) for label in labels})
+        # "12." can be the number of a solution, but "249." cannot.
+        most = max(label.number for label in labels) + _NO_NUMBER
+        for index, row in enumerate(self.rows):
+            match = _MISREAD.match(row.text)
+            left = row.words[0].left
+            if not self.pages[self.slots[row.slot].page].scanned:
+                continue
+            if (
+                match
+                and index not in rows
+                and int(re.sub(r"\D", "", match.group())) > most
+            ):
+                if any(abs(left - other) <= near for other in lefts):
+                    box = _span(row, 0, match.end())
+                    number = int(match.group(1))
+                    yield _Label(index, number, box[0], box[2], match.end())
 
     def between(self, start: tuple[int, float], end: tuple[int, float]) -> list[Box]:
         """What lies between two places, each a slot and a height in it."""
@@ -596,6 +627,21 @@ def _key(rows: Sequence[Row]) -> tuple[list[dict[int, str]], set[int]]:
         else:
             index += 1
     return keys, used
+
+
+def _without_misread(key: dict[int, str]) -> None:
+    """Leave out what a scan may have made of a letter, such as "(8)" for "(A)".
+
+    Whole numbers as answers come many at a time, after those with options.
+    """
+    if not any(answer.isalpha() for answer in key.values()):
+        return
+    for letters, part in groupby(sorted(key), lambda n: key[n].isalpha()):
+        numbers = list(part)
+        zeros = any(re.match(r"0\d*$", key[n]) for n in numbers)
+        if not letters and (len(numbers) < _FEWEST_NUMBERS or zeros):
+            for number in numbers:
+                del key[number]
 
 
 def _chain(
@@ -886,6 +932,9 @@ def find(pages: Sequence[Page]) -> list[Found]:
         if _PASSAGE.match(row.text) and len(row.words) <= 2 * _HEADING_WORDS
     ]
     keys, key_rows = _key(rows)
+    if any(page.scanned for page in pages):
+        for key in keys:
+            _without_misread(key)
     chain = _with_unread(layout, _best_chain(layout, headings, key_rows)[1])
     if not chain:
         return []
@@ -973,6 +1022,11 @@ def _give_answers(
                 question.hide_in_solution = part.hide[:1]
                 question.answer = question.answer or part.answer or _solved(part.text)
             question.answer = answers.get(question.number) or question.answer
+            # A scan can show the letter A as the number 4 or 8.
+            if options_in(question.text) and not re.fullmatch(
+                r"[A-D]{1,4}|[1-4]", question.answer
+            ):
+                question.answer = ""
 
 
 def options_in(text: str) -> str:
