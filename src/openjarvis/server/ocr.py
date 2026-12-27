@@ -158,6 +158,15 @@ def _page_count(data: bytes, mime: str) -> int:
             document.close()
 
 
+def _page_scale(width: float, height: float) -> float:
+    """How much larger than its size in points a page is drawn."""
+    return min(
+        RENDER_DPI / 72,
+        math.sqrt(MAX_BITMAP_PIXELS / (width * height)),
+        MAX_BITMAP_SIDE / max(width, height),
+    )
+
+
 def _render_pdf_page(data: bytes, index: int) -> tuple[Any, int]:
     """One page as a grayscale picture, with the resolution it was drawn at."""
     import pypdfium2 as pdfium
@@ -169,11 +178,7 @@ def _render_pdf_page(data: bytes, index: int) -> tuple[Any, int]:
             width, height = page.get_size()
             if width <= 0 or height <= 0:
                 raise OcrError("A page has no size")
-            scale = min(
-                RENDER_DPI / 72,
-                math.sqrt(MAX_BITMAP_PIXELS / (width * height)),
-                MAX_BITMAP_SIDE / max(width, height),
-            )
+            scale = _page_scale(width, height)
             bitmap = page.render(scale=scale, grayscale=True)
             # The picture borrows the bitmap's memory, so copy it before closing.
             image = bitmap.to_pil().copy()
@@ -234,16 +239,15 @@ def tesseract_path() -> Optional[str]:
     return None
 
 
-def _tesseract_page(
-    program: str, data: bytes, mime: str, index: int, timeout: float
+def _run_tesseract(
+    program: str, image: Any, dpi: Optional[int], timeout: float, *kind: str
 ) -> str:
-    image, dpi = _page_image(data, mime, index)
     # Pictures go through pipes, so nothing extra is written to disk.
     command = [program, "stdin", "stdout", "-l", LANGUAGES]
     if dpi:
         command += ["--dpi", str(dpi)]
     done = subprocess.run(
-        command,
+        [*command, *kind],
         input=_encode(image, "PNG"),
         capture_output=True,
         timeout=timeout,
@@ -251,7 +255,31 @@ def _tesseract_page(
     )
     if done.returncode != 0:
         raise OcrError(f"Tesseract failed with status {done.returncode}")
-    return done.stdout.decode("utf-8", errors="replace").replace("\f", "").strip()
+    return done.stdout.decode("utf-8", errors="replace")
+
+
+def _tesseract_page(
+    program: str, data: bytes, mime: str, index: int, timeout: float
+) -> str:
+    image, dpi = _page_image(data, mime, index)
+    return _run_tesseract(program, image, dpi, timeout).replace("\f", "").strip()
+
+
+def words_of(
+    image: Any, dpi: Optional[int], *options: str
+) -> list[tuple[str, float, float, float, float]]:
+    """Each word in a picture, and its left, top, right and bottom in pixels."""
+    program = tesseract_path()
+    if program is None:
+        raise OcrError("Tesseract is not installed")
+    table = _run_tesseract(program, image, dpi, PAGE_TIMEOUT_SECONDS, *options, "tsv")
+    words = []
+    for line in table.splitlines()[1:]:
+        cells = line.split("\t")
+        if len(cells) == 12 and cells[0] == "5" and cells[11].strip():
+            left, top, width, height = map(float, cells[6:10])
+            words.append((cells[11].strip(), left, top, left + width, top + height))
+    return words
 
 
 def _local_sections(
