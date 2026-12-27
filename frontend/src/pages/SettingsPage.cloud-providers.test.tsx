@@ -25,6 +25,32 @@ describe('desktop cloud provider settings', () => {
   });
 });
 
+describe('API keys without Developer mode', () => {
+  it('offers the Gemini key first and the optional services after it', async () => {
+    const html = await render(false);
+
+    expect(html).toContain('API keys');
+    const places = ['Google Gemini key', 'Change or test', 'Other services (optional)', 'OpenAI', 'Anthropic', 'OpenRouter'];
+    const found = places.map((text) => html.indexOf(text));
+    expect(found).not.toContain(-1);
+    expect(found).toEqual([...found].sort((a, b) => a - b));
+    for (const name of ['OpenAI', 'Anthropic', 'OpenRouter']) {
+      const input = html.match(new RegExp(`<input[^>]*aria-label="${name} key"[^>]*>`))?.[0];
+      expect(input).toContain('type="password"');
+      expect(input).not.toContain('disabled');
+    }
+  });
+
+  it('says whether a key is saved only when that is known', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null });
+    vi.stubGlobal('window', {});
+    const { KeyState } = await import('./SettingsPage');
+    expect(renderToStaticMarkup(<KeyState saved />)).toContain('Saved');
+    expect(renderToStaticMarkup(<KeyState saved={false} />)).toContain('No key found');
+    expect(renderToStaticMarkup(<KeyState saved={null} />)).toBe('');
+  });
+});
+
 describe('settings for a student', () => {
   it('keeps what a student needs and hides the technical settings', async () => {
     const html = await render(false);

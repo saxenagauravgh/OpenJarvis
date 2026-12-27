@@ -67,10 +67,12 @@ function OllamaModelList() {
 }
 
 function ApiKeyInput({
+  label,
   keyName,
   placeholder,
   toolName,
 }: {
+  label: string;
   keyName: string;
   placeholder: string;
   toolName?: string;
@@ -79,6 +81,7 @@ function ApiKeyInput({
   const [saved, setSaved] = useState(false);
   const [hasKey, setHasKey] = useState(false);
   const [error, setError] = useState('');
+  const saving = useRef(false);
   const desktopKeyStorage = isTauri();
   const serverToolStorage = !desktopKeyStorage && !!toolName;
   const canManage = desktopKeyStorage || serverToolStorage;
@@ -106,8 +109,10 @@ function ApiKeyInput({
 
   const save = async (v: string) => {
     const next = v.trim();
-    if (!next) return;
+    // Pressing Save also leaves the field, which saves too: once is enough.
+    if (!next || saving.current) return;
     setError('');
+    saving.current = true;
     try {
       if (desktopKeyStorage) {
         await saveCloudKey(keyName, next);
@@ -123,6 +128,8 @@ function ApiKeyInput({
       setTimeout(() => setSaved(false), 2000);
     } catch (e: any) {
       setError(e?.message || 'Failed to save API key');
+    } finally {
+      saving.current = false;
     }
   };
 
@@ -153,47 +160,72 @@ function ApiKeyInput({
         value={value}
         onChange={e => setValue(e.target.value)}
         onBlur={() => { if (value.trim()) void save(value); }}
+        onKeyDown={e => { if (e.key === 'Enter') void save(value); }}
+        autoComplete="off"
+        aria-label={`${label} key`}
         placeholder={hasKey ? (desktopKeyStorage ? 'Saved in secure storage' : 'Saved by local server') : placeholder}
         disabled={!canManage}
         className="w-48 px-2 py-1 rounded text-xs"
         style={{ background: 'var(--color-bg)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }} />
-      {hasKey && (
+      {value.trim() && (
         <button
+          type="button"
+          onClick={() => void save(value)}
+          className="px-2 py-1 rounded text-xs cursor-pointer"
+          style={{ color: 'var(--color-on-accent)', background: 'var(--color-accent)' }}
+        >
+          Save
+        </button>
+      )}
+      {hasKey && !value.trim() && (
+        <button
+          type="button"
           onClick={() => void remove()}
-          className="px-2 py-1 rounded text-[10px] cursor-pointer"
+          className="px-2 py-1 rounded text-xs cursor-pointer"
           style={{ color: 'var(--color-error)', border: '1px solid var(--color-error)' }}
         >
           Remove
         </button>
       )}
-      {saved && <span className="text-[10px]" style={{ color: 'var(--color-success)' }}>Saved</span>}
-      {error && <span className="text-[10px]" style={{ color: 'var(--color-error)' }}>{error}</span>}
+      {saved && <span className="text-xs" style={{ color: 'var(--color-success)' }}>Saved</span>}
+      {error && <span className="text-xs" style={{ color: 'var(--color-error)' }}>{error}</span>}
     </div>
   );
 }
 
-function CloudProviderStatus({ label, keyName }: { label: string; keyName: string }) {
-  const [hasKey, setHasKey] = useState(false);
-  const desktopKeyStorage = isTauri();
+/** Whether this Mac holds the key; null while that is not known. */
+function useKeySaved(keyName: string): boolean | null {
+  const [hasKey, setHasKey] = useState<boolean | null>(null);
 
   const refresh = useCallback(async () => {
-    if (!desktopKeyStorage) {
-      setHasKey(false);
-      return;
-    }
+    if (!isTauri()) return;
     try {
-      const status = await getCloudKeyStatus();
-      setHasKey(!!status[keyName]);
+      setHasKey(!!(await getCloudKeyStatus())[keyName]);
     } catch {
-      setHasKey(false);
+      setHasKey(null);
     }
-  }, [desktopKeyStorage, keyName]);
+  }, [keyName]);
 
   useEffect(() => {
     void refresh();
     window.addEventListener(CLOUD_KEY_STATUS_CHANGED, refresh);
     return () => window.removeEventListener(CLOUD_KEY_STATUS_CHANGED, refresh);
   }, [refresh]);
+
+  return hasKey;
+}
+
+export function KeyState({ saved }: { saved: boolean | null }) {
+  if (saved === null) return null;
+  return (
+    <span className="text-xs" style={{ color: saved ? 'var(--color-success)' : 'var(--color-text-tertiary)' }}>
+      {saved ? 'Saved' : 'No key found'}
+    </span>
+  );
+}
+
+function CloudProviderStatus({ label, keyName }: { label: string; keyName: string }) {
+  const hasKey = useKeySaved(keyName);
 
   return (
     <span className="flex items-center gap-1 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
@@ -327,6 +359,7 @@ export function SettingsPage() {
   const selectedModel = useAppStore((s) => s.selectedModel);
   const setSelectedModel = useAppStore((s) => s.setSelectedModel);
   const setKeyDialogOpen = useAppStore((s) => s.setKeyDialogOpen);
+  const geminiKeySaved = useKeySaved('GEMINI_API_KEY');
   const timeZones = useMemo(listTimeZones, []);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const conversations = useAppStore((s) => s.conversations);
@@ -593,16 +626,54 @@ export function SettingsPage() {
                 onChange={(expertTeam) => { updateSettings({ expertTeam }); showSaved(); }}
               />
             </SettingRow>
-            <SettingRow label="Gemini key" description="Connects the tutor to Google Gemini">
-              <button
-                type="button"
-                onClick={() => setKeyDialogOpen(true)}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
-                style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}
-              >
-                Change or test
-              </button>
+          </Section>
+
+          {/* API keys */}
+          <Section title="API keys">
+            <SettingRow
+              label="Google Gemini key"
+              description="The only key Jarvis needs. It runs the tutor, Talk and the reading of pictures."
+            >
+              <div className="flex items-center gap-3">
+                <KeyState saved={geminiKeySaved} />
+                <button
+                  type="button"
+                  onClick={() => setKeyDialogOpen(true)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer"
+                  style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' }}
+                >
+                  {geminiKeySaved === false ? 'Enter key' : 'Change or test'}
+                </button>
+              </div>
             </SettingRow>
+            <details open={developer}>
+              <summary className="text-sm py-3 cursor-pointer" style={{ color: 'var(--color-text-secondary)' }}>
+                Other services (optional)
+              </summary>
+              <p className="text-xs mb-1" style={{ color: 'var(--color-text-tertiary)' }}>
+                The tutor does not use these. They are for models picked in Developer mode, and the
+                service may charge you.
+              </p>
+              <SettingRow label="OpenAI" description="GPT models">
+                <ApiKeyInput label="OpenAI" keyName="OPENAI_API_KEY" placeholder="sk-..." />
+              </SettingRow>
+              <SettingRow label="Anthropic" description="Claude models">
+                <ApiKeyInput label="Anthropic" keyName="ANTHROPIC_API_KEY" placeholder="sk-ant-..." />
+              </SettingRow>
+              <SettingRow label="OpenRouter" description="Models of many companies">
+                <ApiKeyInput label="OpenRouter" keyName="OPENROUTER_API_KEY" placeholder="sk-or-..." />
+              </SettingRow>
+              {developer && (
+                <>
+                  <SettingRow label="Atlas Cloud" description="Models routed through Atlas Cloud">
+                    <ApiKeyInput label="Atlas Cloud" keyName="ATLASCLOUD_API_KEY" placeholder="Atlas Cloud API key" />
+                  </SettingRow>
+                  <SettingRow label="Google" description="The Gemini key above, to remove it here">
+                    <ApiKeyInput label="Google" keyName="GEMINI_API_KEY" placeholder="AI..." />
+                  </SettingRow>
+                </>
+              )}
+            </details>
           </Section>
 
           {developer && (
@@ -721,25 +792,6 @@ export function SettingsPage() {
               </div>
             </SettingRow>
           </Section>
-
-          {/* API Keys */}
-          <Section title="API Keys">
-            <SettingRow label="OpenAI" description="GPT-4, GPT-3.5, etc.">
-              <ApiKeyInput keyName="OPENAI_API_KEY" placeholder="sk-..." />
-            </SettingRow>
-            <SettingRow label="Anthropic" description="Claude models">
-              <ApiKeyInput keyName="ANTHROPIC_API_KEY" placeholder="sk-ant-..." />
-            </SettingRow>
-            <SettingRow label="Google" description="Gemini models">
-              <ApiKeyInput keyName="GEMINI_API_KEY" placeholder="AI..." />
-            </SettingRow>
-            <SettingRow label="OpenRouter" description="Multi-provider routing">
-              <ApiKeyInput keyName="OPENROUTER_API_KEY" placeholder="sk-or-..." />
-            </SettingRow>
-            <SettingRow label="Atlas Cloud" description="Models routed through Atlas Cloud">
-              <ApiKeyInput keyName="ATLASCLOUD_API_KEY" placeholder="Atlas Cloud API key" />
-            </SettingRow>
-          </Section>
             </>
           )}
 
@@ -768,7 +820,7 @@ export function SettingsPage() {
             </SettingRow>
             {developer && (
             <SettingRow label="Tavily API key" description="Tavily key for web search tool">
-              <ApiKeyInput keyName="TAVILY_API_KEY" placeholder="tvly-..." toolName="web_search" />
+              <ApiKeyInput label="Tavily" keyName="TAVILY_API_KEY" placeholder="tvly-..." toolName="web_search" />
             </SettingRow>
             )}
           </Section>
