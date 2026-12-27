@@ -16,6 +16,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields
 from datetime import date
+from itertools import islice, zip_longest
 from pathlib import Path
 from typing import Any, Optional
 
@@ -480,11 +481,12 @@ def choose_again(
     losses: Iterable[tuple[str, str]],
     used: Sequence[str] = (),
     rng: Optional[random.Random] = None,
+    limit: int = 40,
 ) -> list[str]:
     """Questions to practise what was lost: for each loss its chapter and level.
 
     The level is "" for a question from elsewhere. None is harder than the
-    hardest that was lost, unless the level is not known.
+    hardest that was lost, unless that is not known.
     """
     rng = rng or random.Random()
     questions, levels = list(questions), list(LEVELS)
@@ -494,7 +496,7 @@ def choose_again(
         lost[chapter] += 1
         rank = levels.index(level) if level in LEVELS else len(levels)
         hardest[chapter] = max(rank, hardest.get(chapter, 0))
-    names: list[str] = []
+    found: list[list[str]] = []
     for chapter, number in lost.items():
         fitting = [
             question
@@ -503,8 +505,10 @@ def choose_again(
             and levels.index(question.level) <= hardest[chapter]
         ]
         most = min(AGAIN_MOST, max(AGAIN_LEAST, AGAIN_EACH * number))
-        names += choose(fitting, [chapter], "", most, used, rng)
-    return names
+        found.append(choose(fitting, [chapter], "", most, used, rng))
+    # With many chapters each gets its turn, until the sheet is full.
+    turns = (name for turn in zip_longest(*found) for name in turn if name)
+    return list(islice(turns, limit))
 
 
 __all__ = [

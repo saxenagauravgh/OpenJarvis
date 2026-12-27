@@ -205,7 +205,8 @@ _WORDS = {
     "organic_basics": (
         "!inductive effect  !hyperconjugation  !carbocation  !carbanion  "
         "!resonance effect  !mesomeric  !electrophile  !nucleophile  "
-        "!iupac name  !stereoisomer  !chiral  !tautomer  !enantiomer  "
+        "!iupac name of the compound  iupac name  !stereoisomer  "
+        "!chiral  !tautomer  !enantiomer  "
         "!functional isomer  free radical  isomers  optically active"
     ),
     "hydrocarbons": (

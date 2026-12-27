@@ -196,7 +196,7 @@ it('counts what a test lost in each chapter', () => {
     name: id,
     subject: 'Physics',
     advancedOnly: false,
-    builtIn: true,
+    hasQuestions: true,
   });
   const test = {
     student: 'A',
@@ -243,7 +243,7 @@ const WEAK: WeakChapter = {
   right: 1,
   answered: 4,
   lostInTests: 0,
-  builtIn: true,
+  hasQuestions: true,
   example: 'Find the image.',
 };
 const teachNext = (weak: WeakChapter[], why = {}, student = '') =>
@@ -272,7 +272,7 @@ it('says what to teach next only when something is weak', () => {
 
 it('leaves chapters without questions of its own to the AI, with a warning', () => {
   const html = teachNext([
-    { ...WEAK, name: 'Gravitation', answered: 0, right: 0, lostInTests: 3, builtIn: false, example: '' },
+    { ...WEAK, name: 'Gravitation', answered: 0, right: 0, lostInTests: 3, hasQuestions: false, example: '' },
   ]);
   expect(html).toContain('3 lost in tests');
   expect(html).toContain('Ask for questions');

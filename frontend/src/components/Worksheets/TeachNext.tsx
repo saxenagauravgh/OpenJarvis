@@ -74,7 +74,7 @@ export function TeachNext({
               <button className="oj-btn shrink-0" onClick={() => onAsk(item)}>
                 Ask how to teach it
               </button>
-              {!item.builtIn && (
+              {!item.hasQuestions && (
                 <button className="oj-btn shrink-0" onClick={() => onAskQuestions(item)}>
                   Ask for questions
                 </button>
@@ -96,12 +96,12 @@ export function TeachNext({
           </li>
         ))}
       </ul>
-      {weak.some(({ builtIn }) => builtIn) && (
+      {weak.some(({ hasQuestions }) => hasQuestions) && (
         <button className="oj-btn mt-2" disabled={busy} onClick={onWorksheet}>
           Make the next sheet
         </button>
       )}
-      {weak.some(({ builtIn }) => !builtIn) && (
+      {weak.some(({ hasQuestions }) => !hasQuestions) && (
         <p className="mt-2 text-xs" style={SOFT}>
           Where you see &ldquo;Ask for questions&rdquo;, Jarvis has none of its own and the AI
           writes them. AI answers can be wrong: solve each question before you print it.

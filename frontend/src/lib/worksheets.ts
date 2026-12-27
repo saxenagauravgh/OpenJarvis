@@ -101,7 +101,7 @@ export interface Chapter {
   /** In the syllabus of JEE Advanced, but not of JEE Main. */
   advancedOnly: boolean;
   /** Jarvis has questions of its own on it. */
-  builtIn: boolean;
+  hasQuestions: boolean;
 }
 
 /** A chapter that goes badly on the marked papers. */
@@ -112,7 +112,7 @@ export interface WeakChapter {
   right: number;
   answered: number;
   lostInTests: number;
-  builtIn: boolean;
+  hasQuestions: boolean;
   /** The newest question that went wrong; '' if all were in tests from elsewhere. */
   example: string;
 }

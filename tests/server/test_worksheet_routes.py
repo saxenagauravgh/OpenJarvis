@@ -24,7 +24,7 @@ from openjarvis.practice.questions import (  # noqa: E402
     trivial,
 )
 from openjarvis.practice.results import Loss, Marks, Test, Worksheet  # noqa: E402
-from openjarvis.server import worksheet_routes  # noqa: E402
+from openjarvis.server import bank_routes, worksheet_routes  # noqa: E402
 
 URL = "/v1/worksheets"
 
@@ -32,6 +32,7 @@ URL = "/v1/worksheets"
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(worksheet_routes, "get_config_dir", lambda: tmp_path)
+    monkeypatch.setattr(bank_routes, "get_config_dir", lambda: tmp_path)
     app = FastAPI()
     app.include_router(worksheet_routes.router)
     return TestClient(app)
@@ -226,7 +227,7 @@ def test_marked_sheets_show_what_to_teach_next(client):
         "right": 1,
         "answered": 4,
         "lostInTests": 0,
-        "builtIn": True,
+        "hasQuestions": True,
         "example": first_wrong["prompt"],
     }
 
@@ -382,7 +383,7 @@ def test_a_test_from_elsewhere_shows_what_to_teach_next(client):
     # One slip in optics is no weak chapter, and question 40 has no chapter.
     (weak,) = _weak(client)
     assert weak["name"] == "Chemical bonding" and weak["lostInTests"] == 2
-    assert weak["answered"] == 0 and not weak["builtIn"] and weak["example"] == ""
+    assert weak["answered"] == 0 and not weak["hasQuestions"] and weak["example"] == ""
     whole = client.get(URL).json()
     assert whole["tests"] == [test]
     assert whole["why"] == {"calculation": 1, "concept": 1, "time": 1}
@@ -391,7 +392,7 @@ def test_a_test_from_elsewhere_shows_what_to_teach_next(client):
     assert {q["topic"] for q in sheet["questions"]} == {"optics"}
     assert len(sheet["questions"]) == 3 and sheet["follows"] is None
     refused = client.post(f"{URL}/weak", json={})
-    assert refused.status_code == 409 and "own questions" in refused.json()["detail"]
+    assert refused.status_code == 409 and "question bank" in refused.json()["detail"]
 
 
 def test_a_test_can_be_corrected_and_removed(client):

@@ -229,7 +229,7 @@ export function TestPage() {
                         <span>
                           {c.name}: {c.lost} lost
                         </span>
-                        {!c.builtIn && (
+                        {!c.hasQuestions && (
                           <button
                             className="oj-btn"
                             onClick={() => {
@@ -243,7 +243,7 @@ export function TestPage() {
                       </li>
                     ))}
                   </ul>
-                  {inChapters.some((c) => c.builtIn) && (
+                  {inChapters.some((c) => c.hasQuestions) && (
                     <button
                       className="oj-btn mt-3"
                       disabled={busy}
@@ -257,7 +257,7 @@ export function TestPage() {
                       Make the next sheet
                     </button>
                   )}
-                  {inChapters.some((c) => !c.builtIn) && (
+                  {inChapters.some((c) => !c.hasQuestions) && (
                     <p className="mt-2 text-xs" style={SOFT}>
                       Where you see &ldquo;Ask for questions&rdquo;, Jarvis has none of its own and
                       the AI writes them. AI answers can be wrong: solve each question before you

@@ -496,7 +496,7 @@ def _is_scan(source: Source, index: int) -> bool:
 
 def page_picture(source: Source, index: int) -> tuple[bytes, int, int]:
     """A page as a PNG, as it is before it is cut, with its width and height."""
-    image = _ink(source, index, _is_scan(source, index)).image
+    image = Image.fromarray(_ink(source, index, _is_scan(source, index)).gray)
     return ocr._encode(image, "PNG"), image.width, image.height
 
 
@@ -511,7 +511,7 @@ def cut_by_hand(
     pictures = []
     for index, left, top, right, bottom in frames:
         ink = _ink(source, index, _is_scan(source, index))
-        width, height = ink.image.size
+        height, width = ink.gray.shape
         picture = ink.cut(
             Box(index, left * width, top * height, right * width, bottom * height)
         )

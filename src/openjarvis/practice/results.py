@@ -89,7 +89,7 @@ class Loss:
     """A question that was not answered right."""
 
     chapter: str
-    #: Its name, if it is one of the app's own questions.
+    #: Its name, if it stood on a worksheet of this app.
     question: str = ""
     reason: str = ""
 
@@ -118,17 +118,31 @@ class WeakChapter:
         )
 
 
-def losses_of(sheet: Worksheet, student: str) -> list[Loss]:
-    """What *student* lost on *sheet*."""
+def place_of(name: str, bank: Mapping[str, str]) -> tuple[str, str]:
+    """The chapter of a question and its type, or two empty strings.
+
+    *bank* gives the chapter of each of the tutor's own questions. They have no
+    types, so those of one chapter count together.
+    """
     from openjarvis.practice.questions import kinds
 
-    known, marks = kinds(), sheet.marks.get(student, Marks())
-    lost = []
+    if name in bank:
+        return bank[name], f"bank {bank[name]}"
+    kind = kinds().get(name.partition(".")[0])
+    # A later version may no longer have the type.
+    return (kind.topic, kind.name) if kind else ("", "")
+
+
+def losses_of(
+    sheet: Worksheet, student: str, bank: Mapping[str, str] | None = None
+) -> list[Loss]:
+    """What *student* lost on *sheet*."""
+    marks, lost = sheet.marks.get(student, Marks()), []
     for number in marks.lost:
         name = sheet.questions[number - 1]
-        kind = known.get(name.partition(".")[0])
-        if kind is not None:  # a type that a later version no longer has
-            lost.append(Loss(kind.topic, name, marks.reason(number)))
+        chapter, _ = place_of(name, bank or {})
+        if chapter:
+            lost.append(Loss(chapter, name, marks.reason(number)))
     return lost
 
 
@@ -137,15 +151,14 @@ def weak_chapters(
     tests: Iterable[Test],
     student: str,
     taught: Mapping[str, str] | None = None,
+    bank: Mapping[str, str] | None = None,
 ) -> list[WeakChapter]:
     """What to teach *student* next: where most was lost comes first.
 
     *taught* tells when a chapter was taught again; papers marked before that
-    do not count for it.
+    do not count for it. *bank* has the chapters of the tutor's own questions.
     """
-    from openjarvis.practice.questions import kinds
-
-    known, taught = kinds(), taught or {}
+    taught, bank = taught or {}, bank or {}
     marked = [(s.marks[student], s) for s in sheets if student in s.marks]
     marked.sort(key=lambda pair: (pair[0].when, pair[1].number), reverse=True)
     counted: Counter[str] = Counter()
@@ -155,18 +168,15 @@ def weak_chapters(
         enough = {name for name, n in counted.items() if n >= NEWEST_ANSWERS}
         lost = set(marks.lost)
         for number, name in enumerate(sheet.questions, 1):
-            kind = known.get(name.partition(".")[0])
-            if kind is None or kind.name in enough:
+            id_, type_ = place_of(name, bank)
+            if not id_ or type_ in enough or marks.when <= taught.get(id_, ""):
                 continue
-            if marks.when <= taught.get(kind.topic, ""):
-                continue
-            counted[kind.name] += 1
-            newest.setdefault(kind.topic, marks.when)
-            chapter = chapters.setdefault(kind.topic, WeakChapter(kind.topic))
+            counted[type_] += 1
+            newest.setdefault(id_, marks.when)
+            chapter = chapters.setdefault(id_, WeakChapter(id_))
             chapter.answered += 1
             if number in lost:
-                reason = marks.reason(number)
-                chapter.losses.append(Loss(kind.topic, name, reason))
+                chapter.losses.append(Loss(id_, name, marks.reason(number)))
             else:
                 chapter.right += 1
     good = {
@@ -212,6 +222,7 @@ __all__ = [
     "WeakChapter",
     "Worksheet",
     "losses_of",
+    "place_of",
     "weak_chapters",
     "why_lost",
 ]
