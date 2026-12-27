@@ -151,3 +151,9 @@ describe('web search and the expert team', () => {
     expect(reply({ live: true, searching: 'moon' })).toContain('Searching the web: moon');
   });
 });
+
+it('says that a typed answer was stopped, but not one that was talked over', () => {
+  const stopped = { role: 'assistant' as const, content: 'Force is', stopped: true };
+  expect(render(stopped)).toContain('Generation stopped');
+  expect(render({ ...stopped, live: true })).not.toContain('Generation stopped');
+});

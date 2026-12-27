@@ -154,7 +154,8 @@ export function MessageOutcome({
       </div>
     );
   }
-  if (message.stopped) {
+  // In Talk, speaking over an answer is the usual way on to the next question.
+  if (message.stopped && !message.live) {
     return (
       <div className="mt-2 text-xs" style={muted}>
         Generation stopped.
