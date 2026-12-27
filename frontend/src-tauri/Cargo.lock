@@ -2813,7 +2813,7 @@ dependencies = [
 
 [[package]]
 name = "openjarvis-desktop"
-version = "1.3.0"
+version = "1.4.0"
 dependencies = [
  "dispatch",
  "getrandom 0.4.3",
