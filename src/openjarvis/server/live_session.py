@@ -52,6 +52,9 @@ MAX_RECAP_ITEM_CHARS = 1500
 #: Microphone audio held while Gemini is not taking it (2 s).
 INPUT_BUFFER_BYTES = 2 * 16000 * 2
 MAX_PENDING_TEXTS = 8
+#: A shorter answer that was cut off says too little to be rated.
+SHORTEST_CUT_ANSWER = 80
+KEEP_TIMEOUT_SECONDS = 1.0
 MAX_ATTACH_FILES = 3
 ATTACH_NOTICE = (
     "[The user attached a file in the chat. Say in one short sentence that you "
@@ -521,9 +524,9 @@ class LiveBridge:
         self._heard: list[str] = []
         self._said: list[str] = []
         self._shown: list[str] = []
-        self._interrupted = False
-        #: Said over an answer: the start of the question for the next one.
-        self._said_over: list[str] = []
+        #: Where in *_heard* the user began to speak over the answer. What
+        #: follows is the start of the question for the next one.
+        self._cut_at: Optional[int] = None
         self._asked_before: list[str] = []
         self._began = 0.0
 
@@ -584,6 +587,9 @@ class LiveBridge:
             self.stop("closed")
             await self._cancel(workers)
             if not self._client_gone:
+                self._keep_exchange(cut=True)  # Talk may stop during an answer
+                if self._keeping:
+                    await asyncio.wait(self._keeping, timeout=KEEP_TIMEOUT_SECONDS)
                 await self._finish(writer)
         finally:
             try:
@@ -930,7 +936,8 @@ class LiveBridge:
                 self._transcript("assistant", said.text)
             if content.interrupted:
                 self._purge_audio()
-                self._interrupted = True
+                if self._cut_at is None:
+                    self._cut_at = len(self._heard)
                 self._emit({"type": "interrupted", "turnId": self._turn_id})
 
         cancelled = message.tool_call_cancellation
@@ -964,8 +971,6 @@ class LiveBridge:
         self._last_activity = time.monotonic()
         self._began = self._began or time.time()
         (self._heard if role == "user" else self._said).append(delta)
-        if role == "user" and self._interrupted:
-            self._said_over.append(delta)
         self._emit(
             {
                 "type": "transcript",
@@ -991,13 +996,15 @@ class LiveBridge:
                 }
             )
 
-    def _keep_exchange(self) -> None:
-        """Keep a finished answer, so that the user can say whether it helped."""
-        question = "".join([*self._asked_before, *self._heard])
+    def _keep_exchange(self, cut: bool = False) -> None:
+        """Keep an answer, so that the user can say whether it helped."""
+        question = "".join([*self._asked_before, *self._heard[: self._cut_at]])
         question = question.replace(ATTACH_NOTICE, "").strip()
         said = "".join(self._said).strip()
         answer = "\n\n".join(filter(None, [said, *self._shown]))
-        if not (self._keep and question and answer) or self._interrupted:
+        if not (self._keep and question and answer):
+            return
+        if (cut or self._cut_at is not None) and len(answer) < SHORTEST_CUT_ANSWER:
             return
         if safety.crisis_notice(question):
             return  # what someone says in distress is not kept
@@ -1018,8 +1025,8 @@ class LiveBridge:
     def _end_turn(self) -> None:
         self._keep_exchange()
         self._shown.clear()
-        self._asked_before, self._said_over = self._said_over, []
-        self._interrupted, self._began = False, 0.0
+        said_over = [] if self._cut_at is None else self._heard[self._cut_at :]
+        self._asked_before, self._cut_at, self._began = said_over, None, 0.0
         for role, pieces in (("user", self._heard), ("assistant", self._said)):
             text = "".join(pieces).strip()
             if text:

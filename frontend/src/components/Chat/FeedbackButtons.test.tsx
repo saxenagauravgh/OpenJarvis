@@ -42,6 +42,8 @@ describe('FeedbackButtons rendering', () => {
 
   it('shows them for a Talk answer that was kept', () => {
     expect(html(msg({ live: true }))).toContain('This answer was not helpful');
+    // Speaking over an answer is the usual way on to the next question.
+    expect(canRate(msg({ live: true, stopped: true }))).toBe(true);
   });
 
   it('marks the chosen rating as pressed', () => {

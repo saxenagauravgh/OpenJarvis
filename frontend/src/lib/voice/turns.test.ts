@@ -60,6 +60,9 @@ describe('reduceTurns', () => {
     const kept: TurnEvent = { type: 'kept', turnId: '1', traceId: 't9' };
     const chat = run([heard('1', 'Why?'), said('1', 'Because.'), done('1'), heard('2', 'And?'), kept]);
     expect(chat.map((m) => m.traceId)).toEqual([undefined, 't9', undefined]);
+    // Also when it comes just after Talk was stopped.
+    const [, last] = run([heard('1', 'Why?'), said('1', 'Because'), { type: 'ended' }, kept]);
+    expect(last).toMatchObject({ stopped: true, traceId: 't9' });
     // One for a turn that is not here changes nothing.
     expect(run([kept])).toEqual([]);
   });

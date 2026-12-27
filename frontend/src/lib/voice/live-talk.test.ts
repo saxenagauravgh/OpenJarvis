@@ -337,12 +337,43 @@ describe('a live session', () => {
   it('releases everything and says goodbye on stop', async () => {
     const { talk, socket, handlers } = await begin();
     socket().ready();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     talk.stop();
     talk.stop();
     expect(last(socket().sent)).toEqual({ type: 'stop' });
-    expect(socket().closed).toBe(true);
     expect(handlers.onEnd).toHaveBeenCalledTimes(1);
     released();
+    // The server closes first; this is for one that does not.
+    expect(socket().closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(socket().closed).toBe(true);
+  });
+
+  it('lets the last answer be rated after stop, and hears nothing else', async () => {
+    const { talk, socket, store } = await begin();
+    socket().ready();
+    socket().receive({ type: 'transcript', turnId: 1, role: 'assistant', delta: 'Half' });
+    talk.stop();
+    socket().receive({ type: 'transcript', turnId: 1, role: 'assistant', delta: ' more' });
+    socket().receive({ type: 'kept', turnId: 1, traceId: 't1' });
+    expect(store.getState().messages).toHaveLength(1);
+    expect(store.getState().messages[0]).toMatchObject({
+      content: 'Half',
+      stopped: true,
+      traceId: 't1',
+    });
+  });
+
+  it('does not take a kept answer for the start of the next one', async () => {
+    const { talk, socket } = await begin();
+    socket().ready();
+    socket().receive({ type: 'turn_complete', turnId: 1 });
+    socket().receive({ type: 'kept', turnId: 1, traceId: 't1' });
+    // Nothing is being said, so there is nothing to mute in the next reply.
+    talk.flush();
+    nodes['pcm-playback'].port.postMessage.mockClear();
+    socket().receive(new ArrayBuffer(8));
+    expect(nodes['pcm-playback'].port.postMessage).toHaveBeenCalledTimes(1);
   });
 
   it('stops when the user changes chats, marking the reply stopped', async () => {

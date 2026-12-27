@@ -931,20 +931,48 @@ def test_a_spoken_answer_is_kept_so_that_it_can_be_rated(client, gemini, traces)
         assert len(traces.list_traces(agent="tutor", feedback=0.0)) == 1
 
 
-def test_an_answer_that_was_talked_over_is_not_kept(client, gemini, traces):
+LONG = "Force is a push or a pull. It changes how fast or which way a body moves. " * 2
+
+
+def test_an_answer_that_was_talked_over_can_be_rated_too(client, gemini, traces):
     with client.websocket_connect(URL) as ws:
         ready(ws)
         session = gemini.sessions[0]
-        session.push(heard("What is force?"), said("A pu"))
-        session.push(server(interrupted=True), heard("No, what is work?"), done())
+        session.push(heard("What is force?"), said(LONG))
+        session.push(server(interrupted=True), heard("And what is work?"), done())
         until_turn_complete(ws)
+        assert event(ws)["type"] == "kept"
         # The new question began in the turn before its answer.
         session.push(said("Force times distance."), done())
         until_turn_complete(ws)
         assert event(ws)["turnId"] == 2
-        (trace,) = traces.list_traces()
-        assert trace.query == "No, what is work?"
-        assert trace.result == "Force times distance."
+        kept = {t.query: t.result for t in traces.list_traces()}
+        assert kept == {
+            "What is force?": LONG.strip(),
+            "And what is work?": "Force times distance.",
+        }
+
+
+def test_an_answer_that_had_hardly_begun_is_not_kept(client, gemini, traces):
+    with client.websocket_connect(URL) as ws:
+        ready(ws)
+        session = gemini.sessions[0]
+        session.push(heard("What is force?"), said("Force"))
+        session.push(server(interrupted=True), done(), said("Yes?"))
+        until_turn_complete(ws)
+        assert event(ws)["delta"] == "Yes?"
+        assert not traces.list_traces()
+
+
+def test_the_answer_during_which_talk_is_stopped_can_be_rated(client, gemini, traces):
+    with client.websocket_connect(URL) as ws:
+        ready(ws)
+        gemini.sessions[0].push(heard("What is force?"), said(LONG))
+        assert [event(ws)["type"] for _ in range(2)] == ["transcript"] * 2
+        ws.send_json({"type": "stop"})
+        kept = event(ws)
+        assert kept["type"] == "kept" and event(ws) == state("closed", "stopped")
+        assert traces.get(kept["traceId"]).query == "What is force?"
 
 
 def test_what_is_said_in_distress_is_not_kept(client, gemini, traces):

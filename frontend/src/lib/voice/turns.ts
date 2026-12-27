@@ -109,7 +109,8 @@ export function reduceTurns(
         changes.push({ type: 'patch', id: turn.assistantId, patch });
       }
     }
-    return { state: initialTurns(), changes };
+    // The turns stay, as the last answer may still become one that can be rated.
+    return { state, changes };
   }
 
   if (event.type === 'kept') {

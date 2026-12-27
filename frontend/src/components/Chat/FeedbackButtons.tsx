@@ -6,13 +6,13 @@ import type { ChatMessage } from '../../types';
 
 type Rating = NonNullable<ChatMessage['rating']>;
 
-/** Whether a message is a finished tutor answer that can be rated. */
+/** Whether a message is an answer that can be rated, in Talk also one cut short. */
 export function canRate(message: ChatMessage): boolean {
   return (
     message.role === 'assistant' &&
     !!message.traceId &&
     !message.error &&
-    !message.stopped &&
+    (!message.stopped || !!message.live) &&
     !!message.content
   );
 }

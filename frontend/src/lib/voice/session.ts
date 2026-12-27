@@ -76,6 +76,8 @@ const workletUrl = (name: string) =>
  * Start a session. Call this directly from the click that asks for it: the
  * browser only lets audio start during a user gesture.
  */
+/** The server closes a stopped session itself, and well within this time. */
+const LAST_ANSWER_MS = 3000;
 /** The Standard voice needs the microphone too, so it is no way out. */
 export const MICROPHONE_REFUSED =
   'Jarvis may not use the microphone. Open System Settings, Privacy & Security, Microphone, turn on OpenJarvis, then press Talk again.';
@@ -112,14 +114,21 @@ export function startLiveSession(
     callbacks.onStatus(next);
   };
 
-  const release = () => {
+  const release = (stopped: boolean) => {
     if (timer) clearTimeout(timer);
     timer = null;
     if (socket) {
-      socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+      const old = socket;
+      old.onopen = old.onclose = old.onerror = null;
+      // Only this still matters: the last answer can be rated.
+      old.onmessage = (event) => {
+        const message = typeof event.data === 'string' ? parseServerMessage(event.data) : null;
+        if (message?.type === 'kept') callbacks.onMessage(message);
+      };
       try {
-        if (socket.readyState === OPEN) socket.send(stopMessage());
-        socket.close();
+        if (old.readyState === OPEN) old.send(stopMessage());
+        if (stopped && old.readyState === OPEN) setTimeout(() => old.close(), LAST_ANSWER_MS);
+        else old.close();
       } catch {
         // Already gone.
       }
@@ -146,7 +155,7 @@ export function startLiveSession(
   const end = (details: Omit<LiveEnd, 'beforeReady'>) => {
     if (ended) return;
     ended = true;
-    release();
+    release(details.reason === 'stopped');
     callbacks.onEnd({ ...details, beforeReady: !everReady });
   };
 
@@ -186,6 +195,11 @@ export function startLiveSession(
     }
     if (message.type === 'error') {
       fail(message.message, message.code);
+      return;
+    }
+    if (message.type === 'kept') {
+      // About an earlier reply: it says nothing about the one in progress.
+      callbacks.onMessage(message);
       return;
     }
     if (message.type === 'interrupted') {
