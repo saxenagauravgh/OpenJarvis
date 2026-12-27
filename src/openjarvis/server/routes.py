@@ -1538,13 +1538,17 @@ async def server_info(request: Request):
 
 
 @router.get("/health")
-async def health(request: Request, response: Response):
+def health(request: Request, response: Response):
     """Health check endpoint.
 
     When an API key is configured the response carries
     ``X-OpenJarvis-Proof``: hex HMAC-SHA256 of ``openjarvis-health-v1`` keyed
     with the server key, so a client that knows the key can tell this server
     from an unrelated process squatting on the port.
+
+    ``engine.health()`` performs blocking network I/O. Defining this endpoint
+    synchronously lets FastAPI run it in its threadpool so a slow engine check
+    cannot stop the event loop from serving other requests.
     """
     engine = request.app.state.engine
     healthy = engine.health()

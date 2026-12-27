@@ -119,17 +119,52 @@ class FasterWhisperBackend(SpeechBackend):
                 with tmp:
                     tmp.write(audio)
 
-                # Skip silence and noise, which Whisper otherwise "hears" as
-                # invented words.
-                kwargs: dict = {"vad_filter": True}
-                if language:
-                    kwargs["language"] = language
-                # Older supported Faster-Whisper releases lack this keyword.
-                if hotwords and "hotwords" in signature(model.transcribe).parameters:
-                    kwargs["hotwords"] = hotwords
+                def transcribe_file(model):
+                    # Skip silence and noise, which Whisper otherwise "hears" as
+                    # invented words.
+                    kwargs: dict = {"vad_filter": True}
+                    if language:
+                        kwargs["language"] = language
+                    # Older Faster-Whisper releases lack this keyword.
+                    if (
+                        hotwords
+                        and "hotwords" in signature(model.transcribe).parameters
+                    ):
+                        kwargs["hotwords"] = hotwords
+                    segments_iter, info = model.transcribe(tmp.name, **kwargs)
+                    # The iterator is lazy: CUDA errors can occur during iteration.
+                    return list(segments_iter), info
 
-                segments_iter, info = model.transcribe(tmp.name, **kwargs)
-                segments_list = list(segments_iter)
+                try:
+                    segments_list, info = transcribe_file(model)
+                except RuntimeError as exc:
+                    message = str(exc).lower()
+                    missing_cuda_library = any(
+                        lib in message for lib in ("cublas", "cudnn", "cudart")
+                    ) and any(
+                        reason in message
+                        for reason in (
+                            "not found",
+                            "cannot be loaded",
+                            "could not load",
+                            "failed to load",
+                        )
+                    )
+                    if self._device != "auto" or not missing_cuda_library:
+                        raise
+                    logger.warning(
+                        "CUDA library unavailable for Faster-Whisper; "
+                        "falling back to CPU (int8): %s",
+                        exc,
+                    )
+                    # Cache the working CPU backend rather than failing on CUDA
+                    # for every recording. Explicit device choices are respected.
+                    self._model = WhisperModel(
+                        self._model_size, device="cpu", compute_type="int8"
+                    )
+                    self._device = "cpu"
+                    self._compute_type = "int8"
+                    segments_list, info = transcribe_file(self._model)
             finally:
                 try:
                     os.unlink(tmp.name)

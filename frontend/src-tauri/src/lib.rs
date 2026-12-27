@@ -11,6 +11,10 @@ mod page_pdf;
 
 const OLLAMA_PORT: u16 = 11434;
 const JARVIS_PORT: u16 = 8000;
+/// `/health` checks engines sequentially and each engine check can take up to
+/// two seconds. Give the startup probe enough time for those checks to finish
+/// instead of mistaking a busy server for a missing one.
+const EXISTING_SERVER_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
 const DESKTOP_UV_SYNC_COMMAND: &str =
     "uv sync --extra desktop --extra inference-cloud --extra inference-google --group desktop-native --inexact";
@@ -1289,9 +1293,13 @@ fn format_missing_rust_toolchain() -> String {
 
 fn format_extension_import_failure(root: &std::path::Path, stderr: &str) -> String {
     let tail = uv_sync_stderr_tail(stderr, 4000);
+    let rebuild_command = format!(
+        "{} --no-cache --reinstall-package openjarvis-rust",
+        DESKTOP_UV_SYNC_COMMAND
+    );
     format!(
         "`openjarvis_rust` is still not importable after building. Last output:\n\n{}\n\n\
-         Run these manually for the full build log:\n\n\
+         Force a rebuild of the cached native extension with:\n\n\
            cd {}\n\
            {}\n\
            uv run python -c \"import openjarvis_rust\"",
@@ -1301,7 +1309,7 @@ fn format_extension_import_failure(root: &std::path::Path, stderr: &str) -> Stri
             &tail
         },
         root.display(),
-        DESKTOP_UV_SYNC_COMMAND,
+        rebuild_command,
     )
 }
 
@@ -1318,6 +1326,59 @@ fn add_cargo_bin_to_path(cmd: &mut tokio::process::Command) {
     if let Ok(joined) = std::env::join_paths(paths) {
         cmd.env("PATH", joined);
     }
+}
+
+fn desktop_uv_sync_args(reinstall_rust_extension: bool) -> Vec<&'static str> {
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    let mut args = vec![
+        "sync",
+        "--python",
+        "cpython-3.12-windows-x86_64-none",
+        "--extra",
+        "desktop",
+        "--extra",
+        "inference-cloud",
+        "--extra",
+        "inference-google",
+        "--group",
+        "desktop-native",
+        "--inexact",
+    ];
+    #[cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
+    let mut args = vec![
+        "sync",
+        "--extra",
+        "desktop",
+        "--extra",
+        "inference-cloud",
+        "--extra",
+        "inference-google",
+        "--group",
+        "desktop-native",
+        "--inexact",
+    ];
+
+    if reinstall_rust_extension {
+        args.extend(["--no-cache", "--reinstall-package", "openjarvis-rust"]);
+    }
+    args
+}
+
+fn desktop_uv_sync_command(
+    uv_bin: &str,
+    root: &std::path::Path,
+    reinstall_rust_extension: bool,
+) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(uv_bin);
+    cmd.args(desktop_uv_sync_args(reinstall_rust_extension))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .current_dir(root);
+    prepare_subprocess_for_appimage(&mut cmd);
+    prepare_backend_python(&mut cmd);
+    add_cargo_bin_to_path(&mut cmd);
+    cmd.kill_on_drop(true);
+    cmd
 }
 
 async fn verify_openjarvis_rust_extension(
@@ -1373,6 +1434,64 @@ fn check_jarvis_port_available() -> Result<(), String> {
         }
         Err(err) => Err(format_port_unavailable(JARVIS_PORT, &err.to_string())),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HealthProbeErrorKind {
+    Timeout,
+    NotListening,
+    Other,
+}
+
+fn classify_health_probe_error(error: &reqwest::Error) -> HealthProbeErrorKind {
+    if error.is_timeout() {
+        HealthProbeErrorKind::Timeout
+    } else if error.is_connect() {
+        HealthProbeErrorKind::NotListening
+    } else {
+        HealthProbeErrorKind::Other
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum HealthProbeOutcome {
+    /// What it answered, and whether it proved to hold this launch's key.
+    Response(reqwest::StatusCode, bool),
+    Timeout,
+    NotListening,
+    Failed(String),
+}
+
+async fn probe_jarvis_health(client: &reqwest::Client, port: u16) -> HealthProbeOutcome {
+    let url = format!("http://127.0.0.1:{port}/health");
+    match client.get(url).send().await {
+        Ok(response) => {
+            HealthProbeOutcome::Response(response.status(), response_proves_our_key(&response))
+        }
+        Err(error) => match classify_health_probe_error(&error) {
+            HealthProbeErrorKind::Timeout => HealthProbeOutcome::Timeout,
+            HealthProbeErrorKind::NotListening => HealthProbeOutcome::NotListening,
+            HealthProbeErrorKind::Other => HealthProbeOutcome::Failed(error.to_string()),
+        },
+    }
+}
+
+fn existing_server_probe_timeout_message(port: u16) -> String {
+    format!(
+        "An existing API server may be running on port {port}, but its /health \
+         endpoint is slow to respond (no answer within {} seconds). Wait for \
+         its inference engines to finish loading, then relaunch. If this is \
+         not your `jarvis serve`, stop that service or change the port.",
+        EXISTING_SERVER_PROBE_TIMEOUT.as_secs()
+    )
+}
+
+fn existing_server_probe_failed_message(port: u16, error: &str) -> String {
+    format!(
+        "Could not determine whether an API server is already running on port \
+         {port}: {error}. Wait a moment and relaunch; if another service owns \
+         the port, stop it or change the OpenJarvis port."
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1634,38 +1753,43 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     //   * any other status   — something else is listening on the port. Tell
     //                          the user via the error banner instead of
     //                          force-killing a foreign service.
-    //   * Err (conn refused) — nothing is listening. Proceed to spawn.
+    //   * Err/timeout        — the server is busy checking its engines. Surface
+    //                          that slow response instead of trying to spawn.
+    //   * Err/conn refused   — nothing is listening. Proceed to spawn.
     //
     // TODO(#455 follow-up): validate /health response body before attaching
     // so a multi-user host can't trivially spoof us. Also accept a port
     // override from config instead of hard-coding JARVIS_PORT.
     {
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(2))
+            .timeout(EXISTING_SERVER_PROBE_TIMEOUT)
             .build()
             .unwrap();
-        match client
-            .get(format!("http://127.0.0.1:{}/health", JARVIS_PORT))
-            .send()
-            .await
-        {
-            Ok(resp) if resp.status().is_success() => {
+        match probe_jarvis_health(&client, JARVIS_PORT).await {
+            HealthProbeOutcome::Response(status_code, first_proof) if status_code.is_success() => {
                 // Confirm with a second probe — the first might have caught
                 // a flickering server (engine half-loaded, dying mid-stop,
-                // etc.) and we don't want to claim ready off a 2-second
+                // etc.) and we don't want to claim ready off a single
                 // snapshot. Small sleep between to give the server room.
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 // Neither probe sends the key; adoption requires the HMAC proof.
-                let first_proof = response_proves_our_key(&resp);
-                let (confirm, confirm_proof) = match client
-                    .get(format!("http://127.0.0.1:{}/health", JARVIS_PORT))
-                    .send()
-                    .await
-                {
-                    Ok(r) => (r.status().is_success(), first_proof && response_proves_our_key(&r)),
-                    Err(_) => (false, false),
-                };
-                if !confirm {
+                let confirm = probe_jarvis_health(&client, JARVIS_PORT).await;
+                match &confirm {
+                    HealthProbeOutcome::Timeout => {
+                        let mut s = status.lock().await;
+                        s.error = Some(existing_server_probe_timeout_message(JARVIS_PORT));
+                        return;
+                    }
+                    HealthProbeOutcome::Failed(error) => {
+                        let mut s = status.lock().await;
+                        s.error = Some(existing_server_probe_failed_message(JARVIS_PORT, error));
+                        return;
+                    }
+                    _ => {}
+                }
+                let confirm_proof =
+                    first_proof && matches!(confirm, HealthProbeOutcome::Response(_, true));
+                if !matches!(confirm, HealthProbeOutcome::Response(status, _) if status.is_success()) {
                     // First probe was 2xx but the second wasn't — fall
                     // through to the spawn path. The server probably went
                     // away between probes.
@@ -1720,7 +1844,9 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                     return;
                 }
             }
-            Ok(resp) if resp.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE => {
+            HealthProbeOutcome::Response(status_code, _)
+                if status_code == reqwest::StatusCode::SERVICE_UNAVAILABLE =>
+            {
                 let mut s = status.lock().await;
                 s.error = Some(format!(
                     "An API server is already running on port {} but its \
@@ -1731,7 +1857,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                 ));
                 return;
             }
-            Ok(_) => {
+            HealthProbeOutcome::Response(..) => {
                 // Something else is on our port. Only a verified orphan of
                 // this app is ever stopped; anything else gets a plain error.
                 if let Err(msg) = resolve_port_conflict().await {
@@ -1740,7 +1866,18 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                     return;
                 }
             }
-            Err(_) => {
+            HealthProbeOutcome::Timeout => {
+                // It may be a healthy server that is only busy: never stop it.
+                let mut s = status.lock().await;
+                s.error = Some(existing_server_probe_timeout_message(JARVIS_PORT));
+                return;
+            }
+            HealthProbeOutcome::Failed(error) => {
+                let mut s = status.lock().await;
+                s.error = Some(existing_server_probe_failed_message(JARVIS_PORT, &error));
+                return;
+            }
+            HealthProbeOutcome::NotListening => {
                 // Nothing listening — proceed to the normal spawn path.
             }
         }
@@ -1779,36 +1916,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         let mut s = status.lock().await;
         s.detail = "Installing dependencies (uv sync — may take 1-2 min on first boot)...".into();
     }
-    let mut sync_cmd = tokio::process::Command::new(&uv_bin);
-    sync_cmd
-        .args([
-            "sync",
-            "--extra",
-            "desktop",
-            "--extra",
-            "inference-cloud",
-            "--extra",
-            "inference-google",
-            // openjarvis_rust lives in a uv dependency group (not the published
-            // `desktop` extra) so pip installs from PyPI don't require it (#584).
-            "--group",
-            "desktop-native",
-            // Install what is missing while retaining unrelated packages.
-            // Optional features are opt-in installs on top of
-            // this set: spoken replies need `uv sync --inexact --extra voice`,
-            // and Kokoro downloads its spaCy English model at first use. An
-            // exact sync would uninstall both on every app launch, so voice
-            // output would silently disappear again after each restart.
-            "--inexact",
-        ])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .current_dir(root);
-    // Avoid LD_LIBRARY_PATH leak when running inside an AppImage (#455).
-    prepare_subprocess_for_appimage(&mut sync_cmd);
-    prepare_backend_python(&mut sync_cmd);
-    add_cargo_bin_to_path(&mut sync_cmd);
-    sync_cmd.kill_on_drop(true);
+    let mut sync_cmd = desktop_uv_sync_command(&uv_bin, root, false);
     let sync_output = sync_cmd.output().await;
     match sync_output {
         Ok(out) if !out.status.success() => {
@@ -1830,9 +1938,35 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         s.detail = "Verifying Rust extension (openjarvis_rust)...".into();
     }
     if let Err(err) = verify_openjarvis_rust_extension(root, &uv_bin).await {
-        let mut s = status.lock().await;
-        s.error = Some(err);
-        return;
+        {
+            let mut s = status.lock().await;
+            s.detail = "Rebuilding cached Rust extension after import failure...".into();
+        }
+
+        let mut rebuild_cmd = desktop_uv_sync_command(&uv_bin, root, true);
+        let rebuild_error = match rebuild_cmd.output().await {
+            Ok(out) if out.status.success() => None,
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                Some(format_uv_sync_failure(root, out.status.code(), &stderr))
+            }
+            Err(e) => Some(format_uv_sync_spawn_error(root, &uv_bin, &e.to_string())),
+        };
+        if let Some(rebuild_error) = rebuild_error {
+            let mut s = status.lock().await;
+            s.error = Some(format!(
+                "{err}\n\nThe automatic forced rebuild failed:\n{rebuild_error}"
+            ));
+            return;
+        }
+
+        if let Err(rebuild_error) = verify_openjarvis_rust_extension(root, &uv_bin).await {
+            let mut s = status.lock().await;
+            s.error = Some(format!(
+                "{err}\n\nAfter the forced rebuild:\n{rebuild_error}"
+            ));
+            return;
+        }
     }
 
     {
@@ -3818,25 +3952,37 @@ mod tests {
         proof_matches, write_key_file_at, PortConflict,
     };
     use super::{
-        boot_plan, default_local_model, discard_pending_inference_setup_at,
+        boot_plan, default_local_model, desktop_uv_sync_args, discard_pending_inference_setup_at,
+        existing_server_probe_failed_message, existing_server_probe_timeout_message,
         format_extension_import_failure, format_missing_rust_toolchain, format_port_unavailable,
         format_uv_sync_failure, format_uv_sync_spawn_error, managed_cloud_key_names,
         matching_installed_model, model_names_match, normalize_host,
         parse_configured_inference_config, parse_ollama_model_names,
-        persist_confirmed_inference_config_at, preferred_installed_model,
+        persist_confirmed_inference_config_at, preferred_installed_model, probe_jarvis_health,
         project_root_near_executable, reload_cloud_keys_for_owned_backend_at,
         should_persist_resolved_model, spawn_owned_child, stage_pending_inference_config_at,
         startup_installed_model, upsert_engine_host, uv_sync_stderr_tail, BackendManager,
-        InferenceConfig, InferenceCredentialStore, PendingInferenceRollback, SetupStatus,
-        SourceKind, DESKTOP_UV_SYNC_COMMAND, PENDING_INFERENCE_API_KEY,
+        HealthProbeOutcome, InferenceConfig, InferenceCredentialStore, PendingInferenceRollback,
+        SetupStatus, SourceKind, DESKTOP_UV_SYNC_COMMAND, PENDING_INFERENCE_API_KEY,
     };
     use std::collections::HashMap;
     use std::path::Path;
     use std::sync::Mutex as StdMutex;
+    use std::time::Duration;
 
     #[test]
     fn atlas_cloud_key_is_loaded_with_managed_desktop_keys() {
         assert!(managed_cloud_key_names().contains(&"ATLASCLOUD_API_KEY".to_string()));
+    }
+
+    #[test]
+    fn desktop_sync_only_forces_extension_reinstall_during_recovery() {
+        let normal = desktop_uv_sync_args(false);
+        assert!(!normal.contains(&"--no-cache"));
+        assert!(!normal.contains(&"--reinstall-package"));
+
+        let recovery = desktop_uv_sync_args(true);
+        assert!(recovery.ends_with(&["--no-cache", "--reinstall-package", "openjarvis-rust"]));
     }
 
     #[derive(Default)]
@@ -4008,7 +4154,7 @@ mod tests {
             "ModuleNotFoundError: No module named 'openjarvis_rust'",
         );
         assert!(msg.contains("openjarvis_rust"));
-        assert!(msg.contains(DESKTOP_UV_SYNC_COMMAND));
+        assert!(msg.contains("--no-cache --reinstall-package openjarvis-rust"));
         assert!(msg.contains("uv run python -c \"import openjarvis_rust\""));
         assert!(msg.contains("ModuleNotFoundError"));
     }
@@ -4020,6 +4166,105 @@ mod tests {
         assert!(msg.contains("address already in use"));
         assert!(msg.contains("To identify it"));
         assert!(msg.contains("8000"));
+    }
+
+    #[test]
+    fn slow_existing_server_message_does_not_claim_the_port_is_unavailable() {
+        let msg = existing_server_probe_timeout_message(8000);
+        assert!(msg.contains("slow to respond"));
+        assert!(msg.contains("8000"));
+        assert!(!msg.contains("Port 8000 is not available"));
+    }
+
+    #[test]
+    fn failed_existing_server_probe_message_includes_the_error() {
+        let msg = existing_server_probe_failed_message(8000, "connection closed before headers");
+        assert!(msg.contains("connection closed before headers"));
+        assert!(msg.contains("8000"));
+        assert!(!msg.contains("Port 8000 is not available"));
+    }
+
+    #[tokio::test]
+    async fn startup_probe_distinguishes_refused_connection_from_timeout() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let refused_port = listener.local_addr().unwrap().port();
+        drop(listener);
+
+        let slow_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let slow_port = slow_listener.local_addr().unwrap().port();
+        let slow_server = tokio::spawn(async move {
+            let (mut socket, _) = slow_listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut request).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+
+        // Windows can take about two seconds to report a refused loopback
+        // connection. Use a realistic budget here instead of the short
+        // timeout that is only intended to exercise the slow-server path.
+        let refused_client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        assert_eq!(
+            probe_jarvis_health(&refused_client, refused_port).await,
+            HealthProbeOutcome::NotListening
+        );
+
+        let slow_client = reqwest::Client::builder()
+            .timeout(Duration::from_millis(200))
+            .build()
+            .unwrap();
+        assert_eq!(
+            probe_jarvis_health(&slow_client, slow_port).await,
+            HealthProbeOutcome::Timeout
+        );
+        slow_server.abort();
+    }
+
+    #[tokio::test]
+    async fn startup_probe_preserves_healthy_and_unavailable_http_responses() {
+        for (status_line, expected) in [
+            (
+                "200 OK",
+                HealthProbeOutcome::Response(reqwest::StatusCode::OK, false),
+            ),
+            (
+                "503 Service Unavailable",
+                HealthProbeOutcome::Response(reqwest::StatusCode::SERVICE_UNAVAILABLE, false),
+            ),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0u8; 1024];
+                let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut request).await;
+                tokio::io::AsyncWriteExt::write_all(
+                    &mut socket,
+                    format!(
+                        "HTTP/1.1 {status_line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+                tokio::io::AsyncWriteExt::shutdown(&mut socket)
+                    .await
+                    .unwrap();
+            });
+
+            let client = reqwest::Client::builder()
+                .timeout(Duration::from_secs(1))
+                .build()
+                .unwrap();
+            assert_eq!(
+                probe_jarvis_health(&client, port).await,
+                expected,
+                "unexpected outcome for HTTP {status_line}"
+            );
+            server.await.unwrap();
+        }
     }
 
     #[test]
